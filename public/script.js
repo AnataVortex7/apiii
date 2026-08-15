@@ -1,13 +1,13 @@
 // ====== UI LOGIC ======
 
 // State
-let token = localStorage.getItem('jwtToken');
+let token = null;
 let currentUser = JSON.parse(localStorage.getItem('currentUser')) || null; // { email, isSubscribed }
 let userAnswers = JSON.parse(localStorage.getItem('mpsc_user_answers')) || {};
 
 document.addEventListener('DOMContentLoaded', () => {
     // Check Auth State
-    if (token) {
+    if (currentUser) {
         // Assume valid for now, load dashboard
         if (currentUser) updateProfileUI();
         showSection('dashboard-section');
@@ -73,28 +73,21 @@ if (!currentDeviceId) {
 function toggleAuth(type) {
     const loginForm = document.getElementById('login-form');
     const registerForm = document.getElementById('register-form');
-    const verifyForm = document.getElementById('verify-form');
     const tabs = document.querySelectorAll('.auth-tab');
-    document.getElementById('auth-message').innerText = '';
+    const msg = document.getElementById('auth-message');
+    msg.innerText = '';
+
+    tabs.forEach(t => t.classList.remove('active'));
     
     if (type === 'login') {
         loginForm.classList.remove('hidden');
         registerForm.classList.add('hidden');
-        if(verifyForm) verifyForm.classList.add('hidden');
         tabs[0].classList.add('active');
-        tabs[1].classList.remove('active');
-    } else if (type === 'register') {
+    } else {
         registerForm.classList.remove('hidden');
         loginForm.classList.add('hidden');
-        if(verifyForm) verifyForm.classList.add('hidden');
         tabs[1].classList.add('active');
-        tabs[0].classList.remove('active');
-    } else if (type === 'verify') {
-        if(verifyForm) verifyForm.classList.remove('hidden');
-        registerForm.classList.add('hidden');
-        loginForm.classList.add('hidden');
     }
-}
 }
 
 document.getElementById('login-form').addEventListener('submit', async (e) => {
@@ -109,12 +102,12 @@ document.getElementById('login-form').addEventListener('submit', async (e) => {
         const res = await fetch('/api/auth/login', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ email, password, deviceId: currentDeviceId })
+            body: JSON.stringify({ email, password, deviceId: currentDeviceId }), credentials: 'include'
         });
         const data = await res.json();
         
         if (data.success) {
-            localStorage.setItem('jwtToken', data.token);
+            
             localStorage.setItem('currentUser', JSON.stringify(data.user));
             
             // Pre-cache progress from DB
@@ -155,7 +148,7 @@ document.getElementById('register-form').addEventListener('submit', async (e) =>
         const res = await fetch('/api/auth/register', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ email, password, deviceId: currentDeviceId })
+            body: JSON.stringify({ email, password, deviceId: currentDeviceId }), credentials: 'include'
         });
         const data = await res.json();
         
@@ -163,11 +156,7 @@ document.getElementById('register-form').addEventListener('submit', async (e) =>
             msg.innerText = 'Registration successful! Please login.';
             msg.style.color = 'var(--success)';
             setTimeout(() => {
-                if(res.url.includes('register')) { 
-    document.getElementById('verify-email').value = document.getElementById('reg-email').value;
-    toggleAuth('verify');
-    document.getElementById('auth-message').innerHTML = '<span style="color:var(--success);">OTP sent to your email.</span>';
-} else { toggleAuth('login'); }
+                toggleAuth('login');
                 const newMsg = document.getElementById('auth-message');
                 newMsg.innerText = 'Registration successful! Please login.';
                 newMsg.style.color = 'var(--success)';
@@ -575,7 +564,9 @@ async function openTest(yearExam, subject = null) {
         const res = await fetch('/api/questions', {
             method: 'POST',
             headers: { 
-                'Content-Type': 'application/json'},
+                'Content-Type': 'application/json',
+                 
+            },
             body: JSON.stringify(bodyData)
         });
         
@@ -1016,7 +1007,9 @@ async function selectOption(el, isCorrect, questionId, mode, index = 0, optIndex
     fetch('/api/progress/save', {
         method: 'POST',
         headers: { 
-            'Content-Type': 'application/json'},
+            'Content-Type': 'application/json',
+             
+        },
         body: JSON.stringify({
             questionId: questionId,
             isCorrect: isCorrect,
@@ -1052,7 +1045,9 @@ async function startFreeTrial() {
         const res = await fetch('/api/payment/free-trial', {
             method: 'POST',
             headers: { 
-                'Content-Type': 'application/json'}
+                'Content-Type': 'application/json',
+                 
+            }
         });
         const data = await res.json();
         
@@ -1073,7 +1068,9 @@ async function initiatePayment(planId) {
         const res = await fetch('/api/payment/create-order', {
             method: 'POST',
             headers: { 
-                'Content-Type': 'application/json'},
+                'Content-Type': 'application/json',
+                 
+            },
             body: JSON.stringify({ planId })
         });
         const data = await res.json();
@@ -1091,7 +1088,9 @@ async function initiatePayment(planId) {
                         const verifyRes = await fetch('/api/payment/verify-payment', {
                             method: 'POST',
                             headers: { 
-                                'Content-Type': 'application/json'},
+                                'Content-Type': 'application/json',
+                                 
+                            },
                             body: JSON.stringify({
                                 razorpay_payment_id: response.razorpay_payment_id,
                                 razorpay_order_id: response.razorpay_order_id,
@@ -1325,10 +1324,8 @@ document.addEventListener('keydown', function(event) {
     }
 });
 
-function detectDevTools() { /* Removed */ }
-function triggerSecurityViolation() { /* Removed */ }
-}
-
+function detectDevTools() {}
+function triggerSecurityViolation() {}
 detectDevTools();
 
 
@@ -1461,4 +1458,3 @@ window.checkAnswer = async function(btn, questionId, selectedIdx, correctIdx, qO
         alert('Server error.');
     }
 };
-
