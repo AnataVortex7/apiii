@@ -1,11 +1,13 @@
 const axios = require('axios');
 
 // Supported models based on user preference (falling back to standard models)
-const MODELS = [
+const defaultModels = [
     "gemini-1.5-flash", 
     "gemini-1.5-pro", 
     "gemini-1.5-flash-8b"
 ];
+
+const MODELS = process.env.GEMINI_MODELS ? process.env.GEMINI_MODELS.split(',').map(m => m.trim()).filter(Boolean) : defaultModels;
 
 // Initialize State
 let apiKeys = [];

@@ -1417,6 +1417,7 @@ window.fixQuestion = async function(qId, mode = 'quiz') {
             btn.innerText = "❌ Failed";
             btn.style.background = "#ef4444";
             console.error("AI Fix failed:", data.message);
+            alert(`AI Fix Failed: ${data.message}`);
             return false;
         }
     } catch (err) {

@@ -69,12 +69,16 @@ router.post('/admin/clear-cache', (req, res) => {
     res.json({ success: true });
 });
 
-// Admin: Fetch Telegram Image as Base64
+const fs = require('fs');
+const path = require('path');
+const CACHE_DIR = path.join(process.cwd(), 'cache');
+if (!fs.existsSync(CACHE_DIR)) {
+    fs.mkdirSync(CACHE_DIR);
+}
+
+// Admin: Fetch Telegram Image as Base64 (Using Cache)
 async function fetchTelegramImageBase64(rawFileId) {
     if (!rawFileId) return null;
-    const tokensStr = process.env.TELEGRAM_BOT_TOKENS;
-    if (!tokensStr) return null;
-    const tokens = tokensStr.split(',').map(t => t.replace(/['"]/g, '').trim()).filter(Boolean);
     
     let fileIdsObj = {};
     try {
@@ -85,6 +89,26 @@ async function fetchTelegramImageBase64(rawFileId) {
     }
 
     const allFileIds = Object.values(fileIdsObj);
+    if (allFileIds.length === 0 || !allFileIds[0]) return null;
+
+    // Check Cache First
+    const firstAvailableId = allFileIds[0];
+    const safeFilename = firstAvailableId.replace(/[^a-zA-Z0-9-_]/g, '') + '.jpg';
+    const cachePath = path.join(CACHE_DIR, safeFilename);
+
+    if (fs.existsSync(cachePath)) {
+        try {
+            const fileData = fs.readFileSync(cachePath);
+            return Buffer.from(fileData).toString('base64');
+        } catch (e) {
+            console.error("Failed to read from cache", e);
+        }
+    }
+
+    // Not in cache, fetch from Telegram
+    const tokensStr = process.env.TELEGRAM_BOT_TOKENS;
+    if (!tokensStr) return null;
+    const tokens = tokensStr.split(',').map(t => t.replace(/['"]/g, '').trim()).filter(Boolean);
     
     for (const token of tokens) {
         for (const fId of allFileIds) {
@@ -97,6 +121,12 @@ async function fetchTelegramImageBase64(rawFileId) {
                 const imgUrl = `https://api.telegram.org/file/bot${token}/${filePath}`;
                 
                 const imgRes = await axios.get(imgUrl, { responseType: 'arraybuffer' });
+                
+                // Save to cache for future
+                try {
+                    fs.writeFileSync(cachePath, imgRes.data);
+                } catch(e) {}
+                
                 return Buffer.from(imgRes.data).toString('base64');
             } catch (err) {
                 continue;
@@ -143,7 +173,7 @@ router.post('/admin/fix-question', authMiddleware, async (req, res) => {
 
     } catch (err) {
         console.error("AI Fix Error:", err.message);
-        res.status(500).json({ success: false, message: err.message });
+        res.status(500).json({ success: false, message: `AI Fix Failed: ${err.message}` });
     }
 });
 
