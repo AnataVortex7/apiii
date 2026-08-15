@@ -154,9 +154,10 @@ router.post('/questions', authMiddleware, async (req, res) => {
         }
         if (subject) query.subject = subject;
 
-        let questions = await Question.find(query)
-            .select('-correct_answer_option -final_answer_key -toppers_explanation_marathi -options_explanation')
-            .lean();
+        const progress = await Progress.findOne({ userId: req.user.id });
+        const answeredMap = progress ? progress.answers : new Map();
+
+        let questions = await Question.find(query).lean();
         
         // Sort in memory to avoid MongoDB 32MB sort limit
         questions.sort((a, b) => (a.qnum || 0) - (b.qnum || 0));
@@ -165,27 +166,22 @@ router.post('/questions', authMiddleware, async (req, res) => {
             questions = questions.slice(0, parseInt(limit));
         }
 
+        // STRIP SENSITIVE DATA
+        questions = questions.map(q => {
+            if (!answeredMap.has(q._id.toString())) {
+                delete q.final_answer_key;
+                delete q.correct_answer_option;
+                delete q.answer_key;
+                delete q.toppers_explanation_marathi;
+                delete q.options_explanation;
+            }
+            return q;
+        });
+
         res.json({ success: true, data: questions });
     } catch (err) {
         console.error("API /questions Error:", err);
         res.status(500).json({ success: false, message: 'Server Error', error: err.message });
-    }
-});
-
-// 1.5 Fetch Question Answer (Reveal)
-router.post('/questions/:id/reveal', authMiddleware, async (req, res) => {
-    try {
-        const question = await Question.findById(req.params.id)
-            .select('correct_answer_option final_answer_key toppers_explanation_marathi options_explanation')
-            .lean();
-        
-        if (!question) {
-            return res.status(404).json({ success: false, message: 'Question not found' });
-        }
-        
-        res.json({ success: true, data: question });
-    } catch (err) {
-        res.status(500).json({ success: false, message: 'Server error' });
     }
 });
 
@@ -384,11 +380,27 @@ router.post('/payment/webhook', (req, res) => {
 // 4. PROGRESS TRACKING API
 // -------------------------------------
 
-// 5. Progress Tracking (Protected)
-router.post('/progress/save', authMiddleware, async (req, res) => {
+const rateLimit = require('express-rate-limit');
+const submitAnswerLimiter = rateLimit({
+    windowMs: 60 * 1000, // 1 minute
+    max: 60, // Limit each IP to 60 answer submissions per windowMs
+    message: { success: false, message: 'Too many answers submitted. Please slow down.' }
+});
+
+// 5. Progress Tracking (Protected & Validated)
+router.post('/progress/save', authMiddleware, submitAnswerLimiter, async (req, res) => {
     try {
-        const { questionId, isCorrect, section, selectedOption } = req.body;
+        const { questionId, section, selectedOption } = req.body;
         const userId = req.user.id;
+        
+        // 1. Fetch real question
+        const question = await Question.findById(questionId).lean();
+        if (!question) {
+            return res.status(404).json({ success: false, message: 'Question not found' });
+        }
+
+        const correctOptIndex = parseInt(question.correct_answer_option || question.final_answer_key || question.answer_key) - 1;
+        const isCorrect = (selectedOption === correctOptIndex);
         
         let progress = await Progress.findOne({ userId });
         if (!progress) {
@@ -407,26 +419,23 @@ router.post('/progress/save', authMiddleware, async (req, res) => {
             secStats.solved += 1;
             if (isCorrect) secStats.correct += 1;
             progress.sectionWise.set(safeSection, secStats);
-        } else {
-            // If they are answering again, update correct counts if it changed (though usually UI prevents this)
-            if (!existingAnswer.isCorrect && isCorrect) {
-                progress.totalCorrect += 1;
-                let secStats = progress.sectionWise.get(safeSection);
-                if (secStats) { secStats.correct += 1; progress.sectionWise.set(safeSection, secStats); }
-            } else if (existingAnswer.isCorrect && !isCorrect) {
-                progress.totalCorrect -= 1;
-                let secStats = progress.sectionWise.get(safeSection);
-                if (secStats) { secStats.correct -= 1; progress.sectionWise.set(safeSection, secStats); }
-            }
         }
 
         // Save detailed answer
-        progress.answers.set(questionId, { selected: selectedOption, isCorrect, section });
+        if (!existingAnswer) {
+            progress.answers.set(questionId, { selected: selectedOption, isCorrect, section });
+            progress.lastSolvedQuestion = questionId;
+            await progress.save();
+        }
 
-        progress.lastSolvedQuestion = questionId;
-
-        await progress.save();
-        res.json({ success: true, progress });
+        res.json({ 
+            success: true, 
+            isCorrect,
+            correctOptionIndex: correctOptIndex,
+            explanation: question.toppers_explanation_marathi,
+            optionsExplanation: question.options_explanation,
+            progress 
+        });
     } catch (err) {
         console.error("Progress save error:", err);
         res.status(500).json({ success: false, message: 'Failed to save progress' });
@@ -546,8 +555,22 @@ async function cleanupCache() {
     }
 }
 
-router.get('/image/:fileId', authMiddleware, async (req, res) => {
+router.get('/image/:fileId', async (req, res) => {
     try {
+        let token = req.query.token;
+        if (!token && req.headers.authorization) {
+            token = req.headers.authorization.split(' ')[1];
+        }
+        if (!token) return res.status(401).send('Unauthorized. Token missing.');
+        
+        const jwt = require('jsonwebtoken');
+        const JWT_SECRET = process.env.JWT_SECRET || 'super_secret_jwt_key_mpsc_portal_123';
+        try {
+            jwt.verify(token, JWT_SECRET);
+        } catch (err) {
+            return res.status(401).send('Unauthorized. Invalid token.');
+        }
+
         const rawFileId = req.params.fileId;
         const tokensStr = process.env.TELEGRAM_BOT_TOKENS;
         if (!tokensStr) return res.status(500).send('No bot tokens configured');

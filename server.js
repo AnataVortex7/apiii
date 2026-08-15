@@ -2,40 +2,16 @@ require('dotenv').config();
 const express = require('express');
 const mongoose = require('mongoose');
 const cors = require('cors');
-const helmet = require('helmet');
-const cookieParser = require('cookie-parser');
-const rateLimit = require('express-rate-limit');
 const Razorpay = require('razorpay');
 const { startAdminBot } = require('./admin_bot');
 
 const app = express();
 const PORT = process.env.PORT || 8000;
 
-// Security Middleware: Helmet (CSP, HSTS, X-Frame-Options, etc)
-app.use(helmet({
-    contentSecurityPolicy: {
-        directives: {
-            defaultSrc: ["'self'"],
-            scriptSrc: ["'self'", "'unsafe-inline'", "https://checkout.razorpay.com"],
-            styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
-            imgSrc: ["'self'", "data:", "blob:", "https://*"],
-            connectSrc: ["'self'", "https://*"],
-            fontSrc: ["'self'", "https://fonts.gstatic.com"],
-            frameSrc: ["'self'", "https://checkout.razorpay.com"]
-        }
-    }
-}));
-
+// Security Middleware: Hide Express X-Powered-By Header
 app.disable('x-powered-by');
 
-// CORS configuration (Restrict origin in production)
-const corsOptions = {
-    origin: process.env.NODE_ENV === 'production' ? ['https://royal-luella-mpscpyq-b44a4574.koyeb.app'] : '*',
-    credentials: true,
-    optionsSuccessStatus: 200
-};
-app.use(cors(corsOptions));
-app.use(cookieParser());
+app.use(cors());
 app.use(express.json({
   verify: (req, res, buf) => {
     req.rawBody = buf;

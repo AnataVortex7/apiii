@@ -87,12 +87,6 @@
                         <input type="password" id="reg-password" placeholder="Password" required>
                         <button type="submit" class="btn btn-primary">Register</button>
                     </form>
-
-                    <form id="verify-form" class="hidden">
-                        <input type="email" id="verify-email" placeholder="Email" readonly style="background: rgba(255,255,255,0.1); color: #ccc;">
-                        <input type="text" id="verify-otp" placeholder="Enter 6-digit OTP" required>
-                        <button type="submit" class="btn btn-primary">Verify Email</button>
-                    </form>
                     <div id="auth-message" class="message"></div>
                 </div>
             </div>
@@ -249,17 +243,6 @@
             <div style="text-align: right;">
                 <button class="btn btn-danger" onclick="logout()" style="width: 100%; padding: 10px; font-size: 1rem;">Logout</button>
             </div>
-        </div>
-    </div>
-
-    <!-- Telegram Link Modal -->
-    <div id="telegram-modal" class="modal">
-        <div class="modal-content glass-panel" style="max-width: 400px; text-align: center;">
-            <span class="close-btn" onclick="document.getElementById('telegram-modal').style.display='none'">&times;</span>
-            <h2>Link Telegram Account</h2>
-            <p style="margin-bottom: 20px; color: var(--text-secondary);">Connect your Telegram account to secure your profile.</p>
-            <a id="telegram-link-btn" href="#" target="_blank" class="btn btn-primary" style="display:inline-block; margin-bottom: 15px; background: #0088cc; color: white; text-decoration: none;">Verify via Telegram</a>
-            <p style="font-size: 0.8rem; color: #777;">Clicking the button will open your Telegram app. After verifying, close this window and refresh.</p>
         </div>
     </div>
 

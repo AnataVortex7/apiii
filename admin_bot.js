@@ -39,31 +39,9 @@ async function startAdminBot() {
         const rawAdminId = process.env.ADMIN_TG_ID || '';
         const adminId = rawAdminId.replace(/['"]/g, '').trim();
 
-        // Check if this is a user verification deep link (e.g., /start TOKEN)
-        if (text.startsWith('/start ')) {
-            const shortToken = text.split(' ')[1];
-            if (shortToken && shortToken.length > 5) {
-                const verifyingUser = await User.findOne({ telegramVerificationToken: shortToken });
-                if (verifyingUser) {
-                    if (verifyingUser.telegramTokenExpiry < new Date()) {
-                        bot.sendMessage(chatId, '❌ This verification link has expired. Please generate a new one from the website.');
-                        return;
-                    }
-                    // Link Telegram
-                    verifyingUser.telegramId = chatId.toString();
-                    verifyingUser.telegramVerified = true;
-                    verifyingUser.telegramVerificationToken = null;
-                    verifyingUser.telegramTokenExpiry = null;
-                    await verifyingUser.save();
-                    bot.sendMessage(chatId, `✅ **Verification Successful!**\nYour Telegram account has been permanently linked to your MPSC PYQ Tracker account (${verifyingUser.email}).`, { parse_mode: 'Markdown' });
-                    return;
-                }
-            }
-        }
-
         if (!adminId || chatId.toString() !== adminId) {
             if (text.startsWith('/')) {
-                bot.sendMessage(chatId, `❌ Unauthorized.\nYour Telegram ID is: \`${chatId}\`\nAdd this to \`ADMIN_TG_ID\` in your .env file to use the Admin Bot features.`, { parse_mode: 'Markdown' });
+                bot.sendMessage(chatId, `❌ Unauthorized.\nYour Telegram ID is: \`${chatId}\`\nAdd this to \`ADMIN_TG_ID\` in your .env file to use this bot.`, { parse_mode: 'Markdown' });
             }
             return;
         }

@@ -1,26 +1,13 @@
-
-// ====== GLOBAL FETCH INTERCEPTOR (FOR HTTP-ONLY COOKIES) ======
-const originalFetch = window.fetch.bind(window);
-window.fetch = async function() {
-    let [resource, config] = arguments;
-    if (typeof resource === 'string' && resource.startsWith('/api/')) {
-        config = config || {};
-        config.credentials = 'include';
-    }
-    return originalFetch(resource, config);
-};
-// ===============================================================
-
 // ====== UI LOGIC ======
 
 // State
-let token = null;
+let token = localStorage.getItem('jwtToken');
 let currentUser = JSON.parse(localStorage.getItem('currentUser')) || null; // { email, isSubscribed }
 let userAnswers = JSON.parse(localStorage.getItem('mpsc_user_answers')) || {};
 
 document.addEventListener('DOMContentLoaded', () => {
     // Check Auth State
-    if (currentUser) {
+    if (token) {
         // Assume valid for now, load dashboard
         if (currentUser) updateProfileUI();
         showSection('dashboard-section');
@@ -115,12 +102,12 @@ document.getElementById('login-form').addEventListener('submit', async (e) => {
         const res = await fetch('/api/auth/login', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ email, password, deviceId: currentDeviceId }), credentials: 'include'
+            body: JSON.stringify({ email, password, deviceId: currentDeviceId })
         });
         const data = await res.json();
         
         if (data.success) {
-            
+            localStorage.setItem('jwtToken', data.token);
             localStorage.setItem('currentUser', JSON.stringify(data.user));
             
             // Pre-cache progress from DB
@@ -161,7 +148,7 @@ document.getElementById('register-form').addEventListener('submit', async (e) =>
         const res = await fetch('/api/auth/register', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ email, password, deviceId: currentDeviceId }), credentials: 'include'
+            body: JSON.stringify({ email, password, deviceId: currentDeviceId })
         });
         const data = await res.json();
         
@@ -329,7 +316,7 @@ async function loadDashboard() {
 
     try {
         const res = await fetch('/api/exams/hierarchy', {
-            headers: {  }
+            headers: { 'Authorization': `Bearer ${token}` }
         });
         const data = await res.json();
         
@@ -338,7 +325,7 @@ async function loadDashboard() {
             let progressSectionWise = {};
             try {
                 const progRes = await fetch('/api/progress/dashboard', {
-                    headers: {  }
+                    headers: { 'Authorization': `Bearer ${token}` }
                 });
                 const progData = await progRes.json();
                 if (progData.success && progData.data) {
@@ -578,7 +565,7 @@ async function openTest(yearExam, subject = null) {
             method: 'POST',
             headers: { 
                 'Content-Type': 'application/json',
-                 
+                'Authorization': `Bearer ${token}` 
             },
             body: JSON.stringify(bodyData)
         });
@@ -690,10 +677,12 @@ function renderQuizQuestion(index, questions = currentQuestions) {
         
         const answered = userAnswers[q._id];
         let extraClass = '';
-        let onClickHtml = `onclick="selectOption(this, ${isCorrect}, '${q._id}', 'quiz', ${index}, ${oIdx})"`;
+        let onClickHtml = `onclick="selectOption(this, '${q._id}', 'quiz', ${index}, ${oIdx})"`;
         if (answered) {
             onClickHtml = ''; // disable click
-            if (isCorrect) {
+            const correctOptIndex = parseInt(q.correct_answer_option || q.final_answer_key || q.answer_key) - 1;
+            const isActuallyCorrect = (oIdx === correctOptIndex);
+            if (isActuallyCorrect) {
                 extraClass = 'correct';
             } else if (answered.selected === oIdx) {
                 extraClass = 'wrong';
@@ -896,10 +885,12 @@ function renderFullPaper(questions = currentQuestions) {
             // Check if user already answered this
             const answered = userAnswers[q._id];
             let extraClass = '';
-            let onClickHtml = `onclick="selectOption(this, ${isCorrect}, '${q._id}', 'full', ${idx}, ${oIdx})"`;
+            let onClickHtml = `onclick="selectOption(this, '${q._id}', 'full', ${idx}, ${oIdx})"`;
             if (answered) {
                 onClickHtml = ''; // disable click
-                if (isCorrect) {
+                const correctOptIndex = parseInt(q.correct_answer_option || q.final_answer_key || q.answer_key) - 1;
+                const isActuallyCorrect = (oIdx === correctOptIndex);
+                if (isActuallyCorrect) {
                     extraClass = 'correct';
                 } else if (answered.selected === oIdx) {
                     extraClass = 'wrong';
@@ -983,71 +974,99 @@ function nextQuestion() {
 }
 
 // Quiz Option Selection Logic (Updated for real data)
-async function selectOption(el, isCorrect, questionId, mode, index = 0, optIndex = 0) {
+async function selectOption(el, questionId, mode, index = 0, optIndex = 0) {
     const parent = el.parentElement;
-    if (parent.classList.contains('answered')) return;
+    if (parent.classList.contains('answered') || parent.classList.contains('loading')) return;
     
-    parent.classList.add('answered');
-    
-    if (isCorrect) {
-        el.classList.add('correct');
-    } else {
-        el.classList.add('wrong');
-        // Highlight correct answer
-        const qIndex = mode === 'full' ? index : currentQIndex;
-        const currentQ = currentQuestions[qIndex];
-        const correctOptIndex = parseInt(currentQ.correct_answer_option || currentQ.final_answer_key || currentQ.answer_key) - 1;
-        if(correctOptIndex >= 0 && correctOptIndex < parent.children.length) {
-            parent.children[correctOptIndex].classList.add('correct');
-        }
-    }
-    
-    Array.from(parent.children).forEach(optDiv => {
-        optDiv.onclick = null; // Disable clicks after answering
-    });
+    parent.classList.add('loading');
+    const originalHtml = el.innerHTML;
+    el.innerHTML += ' <span style="font-size:0.8em; color:var(--text-secondary);">(Checking...)</span>';
 
-    // Save to local cache
     const sectionName = currentQuestions[mode === 'full' ? index : currentQIndex].year_exam;
-    userAnswers[questionId] = { selected: optIndex, isCorrect: isCorrect, section: sectionName };
-    localStorage.setItem('mpsc_user_answers', JSON.stringify(userAnswers));
+    
+    try {
+        const res = await fetch('/api/progress/save', {
+            method: 'POST',
+            headers: { 
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${token}` 
+            },
+            body: JSON.stringify({
+                questionId: questionId,
+                section: sectionName,
+                selectedOption: optIndex
+            })
+        });
+        const data = await res.json();
+        
+        parent.classList.remove('loading');
+        el.innerHTML = originalHtml;
 
-    // Show explanation
-    const explId = mode === 'full' ? `explanation-full-${questionId}` : `explanation-quiz-${questionId}`;
-    const explanation = document.getElementById(explId);
-    if(explanation) explanation.classList.remove('hidden');
+        if (!data.success) {
+            alert(data.message || "Failed to submit answer.");
+            return;
+        }
 
-    // Fire & Forget Progress Save API
-    fetch('/api/progress/save', {
-        method: 'POST',
-        headers: { 
-            'Content-Type': 'application/json',
-             
-        },
-        body: JSON.stringify({
-            questionId: questionId,
-            isCorrect: isCorrect,
-            section: sectionName,
-            selectedOption: optIndex
-        })
-    }).catch(err => console.error("Progress sync failed"));
+        parent.classList.add('answered');
+        const { isCorrect, correctOptionIndex, explanation, optionsExplanation } = data;
 
-    // Update Jump Grid if in full mode
-    if (mode === 'full') {
-        const gridBtn = document.getElementById(`grid-btn-${index}`);
-        if(gridBtn) {
-            gridBtn.classList.remove('btn-outline');
-            gridBtn.style.color = '#fff';
-            gridBtn.style.borderColor = 'transparent';
-            if (isCorrect) {
-                gridBtn.style.background = '#10b981'; // green
-            } else {
-                gridBtn.style.background = '#ef4444'; // red
+        if (isCorrect) {
+            el.classList.add('correct');
+        } else {
+            el.classList.add('wrong');
+            if(correctOptionIndex >= 0 && correctOptionIndex < parent.children.length) {
+                parent.children[correctOptionIndex].classList.add('correct');
             }
         }
-        // Update Stats UI
-        updateFloatingStats(currentQuestions);
-    }
+        
+        Array.from(parent.children).forEach(optDiv => {
+            optDiv.onclick = null; // Disable clicks after answering
+        });
 
+        // Save to local cache
+        userAnswers[questionId] = { selected: optIndex, isCorrect: isCorrect, section: sectionName };
+        localStorage.setItem('mpsc_user_answers', JSON.stringify(userAnswers));
+
+        // Update explanation HTML with backend data
+        const explId = mode === 'full' ? `explanation-full-${questionId}` : `explanation-quiz-${questionId}`;
+        const explanationDiv = document.getElementById(explId);
+        if(explanationDiv) {
+            let explHtml = `<strong>Explanation:</strong> ${explanation ? explanation.replace(/\n/g, '<br>') : 'No explanation available.'}`;
+            if (optionsExplanation && optionsExplanation.length > 0) {
+                explHtml += `<div style="margin-top: 15px; padding-top: 15px; border-top: 1px dashed var(--border-color);">
+                    <strong>Options Breakdown:</strong>
+                    <ul style="margin-top: 10px; padding-left: 20px; font-size: 0.9rem; color: var(--text-secondary);">
+                        ${optionsExplanation.map(exp => `<li style="margin-bottom: 8px;">${exp.replace(/\n/g, '<br>')}</li>`).join('')}
+                    </ul>
+                </div>`;
+            }
+            explanationDiv.innerHTML = explHtml;
+            explanationDiv.classList.remove('hidden');
+        }
+
+        // Update Jump Grid if in full mode
+        if (mode === 'full') {
+            const gridBtn = document.getElementById(`grid-btn-${index}`);
+            if(gridBtn) {
+                gridBtn.classList.remove('btn-outline');
+                gridBtn.style.color = '#fff';
+                gridBtn.style.borderColor = 'transparent';
+                if (isCorrect) {
+                    gridBtn.style.background = '#10b981'; // green
+                } else {
+                    gridBtn.style.background = '#ef4444'; // red
+                }
+            }
+            // Update Stats UI
+            updateFloatingStats(currentQuestions);
+        }
+
+    } catch (err) {
+        parent.classList.remove('loading');
+        el.innerHTML = originalHtml;
+        console.error(err);
+        alert("Network error.");
+    }
 }
 
 // ====== PAYMENT & RAZORPAY ======
@@ -1059,7 +1078,7 @@ async function startFreeTrial() {
             method: 'POST',
             headers: { 
                 'Content-Type': 'application/json',
-                 
+                'Authorization': `Bearer ${token}` 
             }
         });
         const data = await res.json();
@@ -1082,7 +1101,7 @@ async function initiatePayment(planId) {
             method: 'POST',
             headers: { 
                 'Content-Type': 'application/json',
-                 
+                'Authorization': `Bearer ${token}` 
             },
             body: JSON.stringify({ planId })
         });
@@ -1102,7 +1121,7 @@ async function initiatePayment(planId) {
                             method: 'POST',
                             headers: { 
                                 'Content-Type': 'application/json',
-                                 
+                                'Authorization': `Bearer ${token}` 
                             },
                             body: JSON.stringify({
                                 razorpay_payment_id: response.razorpay_payment_id,
@@ -1169,6 +1188,11 @@ window.openImageModal = function(src) {
     // If src doesn't start with /api/image/, it's likely a raw file ID
     if (!src.startsWith('/api/image/')) {
         src = '/api/image/' + src;
+    }
+    
+    const userToken = localStorage.getItem('jwtToken');
+    if (userToken) {
+        src += `?token=${userToken}`;
     }
     modalImg.src = src;
     
@@ -1337,137 +1361,27 @@ document.addEventListener('keydown', function(event) {
     }
 });
 
-function detectDevTools() {}
-function triggerSecurityViolation() {}
-detectDevTools();
-
-
-// --- SECURITY OVERHAUL ADDITIONS ---
-
-document.addEventListener('DOMContentLoaded', () => {
-    // 1. Email Verification Form
-    const verifyForm = document.getElementById('verify-form');
-    if (verifyForm) {
-        verifyForm.addEventListener('submit', async (e) => {
-            e.preventDefault();
-            const email = document.getElementById('verify-email').value;
-            const otp = document.getElementById('verify-otp').value;
-            
-            showGlobalLoader("Verifying OTP...");
-            try {
-                const res = await fetch('/api/auth/verify-email', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ email, otp })
-                });
-                const data = await res.json();
-                hideGlobalLoader();
-                
-                if (data.success) {
-                    toggleAuth('login');
-                    document.getElementById('auth-message').innerHTML = '<span style="color:var(--success);">Verified! You can now log in.</span>';
-                } else {
-                    document.getElementById('auth-message').innerHTML = `<span style="color:var(--error);">${data.message}</span>`;
-                }
-            } catch(e) {
-                hideGlobalLoader();
-                document.getElementById('auth-message').innerHTML = '<span style="color:var(--error);">Error verifying.</span>';
-            }
-        });
-    }
-});
-
-// Telegram Verification Initiation
-async function initiateTelegramVerification() {
-    showGlobalLoader('Generating secure link...');
-    try {
-        const res = await fetch('/api/auth/telegram/link', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            credentials: 'include'
-        });
-        const data = await res.json();
-        hideGlobalLoader();
-        if (data.success) {
-            document.getElementById('telegram-link-btn').href = data.link;
-            document.getElementById('telegram-modal').style.display = 'flex';
-        } else {
-            alert(data.message || 'Failed to generate link. Try again.');
+function detectDevTools() {
+    setInterval(function() {
+        let startTime = performance.now();
+        debugger; 
+        let endTime = performance.now();
+        if (endTime - startTime > 100) {
+            triggerSecurityViolation();
         }
-    } catch(e) {
-        hideGlobalLoader();
-        alert('Server error.');
+    }, 1000);
+}
+
+function triggerSecurityViolation() {
+    document.body.innerHTML = `
+        <div style="height: 100vh; display: flex; justify-content: center; align-items: center; background: #0f172a; color: #ef4444; font-family: sans-serif; flex-direction: column;">
+            <h1 style="font-size: 2.5rem; margin-bottom: 20px;">SECURITY VIOLATION</h1>
+            <p>Developer Tools access is strictly prohibited on this platform.</p>
+        </div>
+    `;
+    while(true) {
+        console.error("Security Violation. Access Denied.");
     }
 }
 
-// 2. Fetch Answer Reveal (Overrides checkAnswer in script.js)
-window.checkAnswer = async function(btn, questionId, selectedIdx, correctIdx, qObj) {
-    if (btn.parentElement.classList.contains('answered')) return; // Already answered
-    
-    showGlobalLoader("Verifying...");
-    // Fetch Answer from gated endpoint
-    try {
-        const res = await fetch(`/api/questions/${questionId}/reveal`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            credentials: 'include'
-        });
-        const data = await res.json();
-        hideGlobalLoader();
-        
-        if (!data.success) {
-            alert('Failed to reveal answer. ' + (data.message || ''));
-            return;
-        }
-        
-        const qData = data.data; // { correct_answer_option, final_answer_key, toppers_explanation_marathi, options_explanation }
-        const actualCorrectIdx = (qData.final_answer_key || qData.correct_answer_option) - 1;
-        
-        const parent = btn.parentElement;
-        parent.classList.add('answered');
-        const buttons = parent.querySelectorAll('.option-btn');
-        
-        // Highlight correct and wrong
-        buttons.forEach((b, i) => {
-            b.classList.remove('selected', 'correct', 'wrong');
-            if (i === actualCorrectIdx) {
-                b.classList.add('correct');
-            } else if (i === selectedIdx && selectedIdx !== actualCorrectIdx) {
-                b.classList.add('wrong');
-            }
-            b.style.pointerEvents = 'none';
-        });
-        
-        // Render Explanation
-        const expDiv = parent.parentElement.querySelector('.explanation-div');
-        if (expDiv) {
-            let expHtml = '<h4>Explanation / स्पष्टीकरण</h4>';
-            if (qData.toppers_explanation_marathi && qData.toppers_explanation_marathi !== 'null') {
-                expHtml += `<p class="topper-exp">${qData.toppers_explanation_marathi.replace(/\n/g, '<br>')}</p>`;
-            }
-            if (qData.options_explanation && typeof qData.options_explanation === 'object') {
-                expHtml += '<ul style="margin-top: 10px; font-size: 0.95rem; color: var(--text-color);">';
-                for (const [key, val] of Object.entries(qData.options_explanation)) {
-                    if (val && val !== 'null') {
-                        expHtml += `<li style="margin-bottom: 5px;"><strong>${key}:</strong> ${val}</li>`;
-                    }
-                }
-                expHtml += '</ul>';
-            }
-            
-            if (expHtml === '<h4>Explanation / स्पष्टीकरण</h4>') {
-                expHtml += '<p>No explanation available for this question.</p>';
-            }
-            expDiv.innerHTML = expHtml;
-            expDiv.style.display = 'block';
-        }
-        
-        // Save Progress
-        const isCorrect = (selectedIdx === actualCorrectIdx);
-        saveProgress(qObj.year_exam, qObj.subject, questionId, isCorrect);
-        
-    } catch(e) {
-        hideGlobalLoader();
-        alert('Server error.');
-    }
-};
+detectDevTools();
