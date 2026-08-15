@@ -3,6 +3,19 @@ const Question = require('../models/Question');
 
 const jobs = {}; // jobId -> { status: 'running|done', questions: [], clients: Set, qIndex: 0 }
 
+// Heartbeat to keep SSE connections alive
+setInterval(() => {
+    for (const jobId in jobs) {
+        if (jobs[jobId].status === 'running') {
+            jobs[jobId].clients.forEach(client => {
+                try {
+                    client.write(': heartbeat\n\n');
+                } catch (e) { }
+            });
+        }
+    }
+}, 15000);
+
 function createJob(jobId, questionIds) {
     jobs[jobId] = {
         status: 'pending',
