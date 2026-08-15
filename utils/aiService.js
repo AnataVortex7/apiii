@@ -8,9 +8,9 @@ const defaultModels = [
 
 const MODELS = process.env.GEMINI_MODELS ? process.env.GEMINI_MODELS.split(',').map(m => m.trim()).filter(Boolean) : defaultModels;
 
+const AiKey = require('../models/AiKey');
+
 // Track API Keys and Models
-let apiKeys = [];
-let keyState = {}; // { 'key': { 'model': { lastUsed: timestamp, cooldownUntil: timestamp, rpmDelayMs: 4000 } } }
 let keysInitialized = false;
 
 function getRpmDelayMs(modelName) {
@@ -24,76 +24,74 @@ function getRpmDelayMs(modelName) {
     }
 }
 
-function initializeKeys() {
+async function initializeKeys() {
     if (!keysInitialized && process.env.GEMINI_API_KEYS) {
-        apiKeys = process.env.GEMINI_API_KEYS.split(',').map(k => k.trim()).filter(k => k);
-        apiKeys.forEach(key => {
-            keyState[key] = {};
-            MODELS.forEach(model => {
-                keyState[key][model] = {
-                    lastUsed: 0,
-                    cooldownUntil: 0,
-                    rpmDelayMs: getRpmDelayMs(model)
-                };
-            });
-        });
+        const apiKeys = process.env.GEMINI_API_KEYS.split(',').map(k => k.trim()).filter(k => k);
+        for (const key of apiKeys) {
+            for (const model of MODELS) {
+                const exists = await AiKey.findOne({ key, model });
+                if (!exists) {
+                    await AiKey.create({
+                        key,
+                        model,
+                        rpmDelayMs: getRpmDelayMs(model)
+                    });
+                }
+            }
+        }
         keysInitialized = true;
     }
 }
 
 const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 
-function getNextAvailableKeyAndModel() {
-    initializeKeys();
-    if (apiKeys.length === 0) {
-        throw new Error("No GEMINI_API_KEYS configured.");
+async function getNextAvailableKeyAndModel() {
+    await initializeKeys();
+    const now = Date.now();
+    
+    const dbKeys = await AiKey.find({});
+    if (dbKeys.length === 0) {
+        throw new Error("No GEMINI_API_KEYS configured in database/env.");
     }
 
-    const now = Date.now();
     let bestKey = null;
     let bestModel = null;
     let minWaitTime = Infinity;
 
-    for (let key of apiKeys) {
-        for (let model of MODELS) {
-            const state = keyState[key][model];
-            
-            // If model is on 429 cooldown, skip unless it's the only choice and we calculate wait time
-            let waitTime = 0;
-            if (now < state.cooldownUntil) {
-                waitTime = state.cooldownUntil - now;
-            }
+    for (let doc of dbKeys) {
+        let waitTime = 0;
+        if (now < doc.cooldownUntil) {
+            waitTime = doc.cooldownUntil - now;
+        }
 
-            // Also add RPM delay if needed
-            const timeSinceLastUse = now - state.lastUsed;
-            if (timeSinceLastUse < state.rpmDelayMs) {
-                const rpmWait = state.rpmDelayMs - timeSinceLastUse;
-                waitTime = Math.max(waitTime, rpmWait);
-            }
+        const timeSinceLastUse = now - doc.lastUsed;
+        if (timeSinceLastUse < doc.rpmDelayMs) {
+            const rpmWait = doc.rpmDelayMs - timeSinceLastUse;
+            waitTime = Math.max(waitTime, rpmWait);
+        }
 
-            if (waitTime === 0) {
-                return { key, model, waitTime: 0 }; // Ready immediately!
-            }
+        if (waitTime === 0) {
+            return { key: doc.key, model: doc.model, waitTime: 0 };
+        }
 
-            if (waitTime < minWaitTime) {
-                minWaitTime = waitTime;
-                bestKey = key;
-                bestModel = model;
-            }
+        if (waitTime < minWaitTime) {
+            minWaitTime = waitTime;
+            bestKey = doc.key;
+            bestModel = doc.model;
         }
     }
 
-    // None are ready immediately, return the one that will be ready first
     return { key: bestKey, model: bestModel, waitTime: minWaitTime };
 }
 
-function updateModelState(key, model, status) {
-    if (keyState[key] && keyState[key][model]) {
-        keyState[key][model].lastUsed = Date.now();
+async function updateModelState(key, model, status) {
+    const doc = await AiKey.findOne({ key, model });
+    if (doc) {
+        doc.lastUsed = Date.now();
         if (status === "Exhausted") {
-            // 60 second cooldown on 429
-            keyState[key][model].cooldownUntil = Date.now() + 60000;
+            doc.cooldownUntil = Date.now() + 60000;
         }
+        await doc.save();
     }
 }
 
@@ -101,17 +99,16 @@ async function fixQuestionWithAI(questionData, imageBase64, onChunk) {
 const prompt = `You are an expert MPSC mentor and state topper. 
 Verify and correct this MPSC question data.
 If there is an image, refer to it to correct the text.
-CRITICAL INSTRUCTION: DO NOT blindly trust the 'Current Final Answer Key', 'Current Explanation' or 'Options'. 
-Solve the question yourself independently first, regardless of the subject (History, Geography, Science, Math, etc.). 
-If the 'Current Final Answer Key' is incorrect, completely ignore it and provide the REAL correct answer option (1-4).
-If the explanation is wrong, rewrite it to be a VERY DEEP, EXHAUSTIVE, and COMPLETE explanation in Marathi (at least 200 words).
-If the options are wrong, fix them. If the correct answer is wrong, fix it.
 
-CRITICAL INSTRUCTION FOR INCORRECT QUESTIONS:
-If NO option is correct, OR if MULTIPLE options are correct (which means MPSC should cancel the question), set "correct_answer_option": "#". 
-In the "fixed_explanation", explicitly state "हा प्रश्न MPSC कडून रद्द करण्यात आला आहे कारण..." (This question is cancelled by MPSC because...) and clearly explain the ACTUAL correct answer or point out the multiple correct options.
+CRITICAL INSTRUCTIONS ON FACT-CHECKING & CONFIRMATION BIAS:
+1. DO NOT blindly trust the 'Current Final Answer Key' or 'Current Explanation'. 
+2. DO NOT hallucinate facts just to justify the provided answer key. 
+3. Solve the question yourself independently first. Fact-check everything rigorously. 
+4. If the provided answer key is factually incorrect, completely ignore it and provide the REAL correct answer option (1-4).
 
-DO NOT provide any study advice. Provide factual, strictly accurate explanations.
+CRITICAL INSTRUCTION FOR INCORRECT/CANCELLED QUESTIONS:
+If NO option is exactly correct, OR if MULTIPLE options are correct (which means MPSC should cancel the question), set "correct_answer_option": "#". 
+In the "fixed_explanation", explicitly state "हा प्रश्न MPSC कडून रद्द करण्यात आला आहे कारण..." (This question is cancelled by MPSC because...) and clearly explain the ACTUAL correct facts.
 
 Current Data:
 - Question Text (Marathi): ${questionData.text}
@@ -122,6 +119,7 @@ Current Data:
 
 Output STRICTLY as a JSON object with NO markdown formatting:
 {
+  "thought_process": "Your internal scratchpad. Fact-check the question independently here first before looking at the options. State the raw facts. Do NOT hallucinate to match an option.",
   "fixed_text": "Corrected question text in Marathi",
   "fixed_options": ["option 1", "option 2", "option 3", "option 4"],
   "correct_answer_option": "Correct option integer (1-4) or '#'",
@@ -133,7 +131,7 @@ Output STRICTLY as a JSON object with NO markdown formatting:
     let lastError = null;
 
     while (attempts < 3) {
-        const { key, model, waitTime } = getNextAvailableKeyAndModel();
+        const { key, model, waitTime } = await getNextAvailableKeyAndModel();
         
         if (waitTime > 0) {
             if (onChunk) onChunk(`\n[System] Waiting ${Math.round(waitTime/1000)}s for RPM limit on ${model}...\n`);
@@ -143,7 +141,7 @@ Output STRICTLY as a JSON object with NO markdown formatting:
         const keySuffix = key.substring(key.length - 4);
         if (onChunk) onChunk(`\n[System] Attempt ${attempts+1} | Model: ${model} | Key: ...${keySuffix}\nAI Thinking:\n`);
 
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?key=${key}`;
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse&key=${key}`;
         
         let parts = [];
         if (imageBase64) {
@@ -171,7 +169,7 @@ Output STRICTLY as a JSON object with NO markdown formatting:
                 timeout: 30000
             });
 
-            updateModelState(key, model, "Success");
+            await updateModelState(key, model, "Success");
 
             let fullText = "";
             
@@ -232,7 +230,7 @@ Output STRICTLY as a JSON object with NO markdown formatting:
                 const status = error.response.status;
                 if (status === 429) {
                     if (onChunk) onChunk(`\n[System] ERROR 429 on ${model}. Rotating model/key...`);
-                    updateModelState(key, model, "Exhausted");
+                    await updateModelState(key, model, "Exhausted");
                 } else if (status === 503) {
                     if (onChunk) onChunk(`\n[System] ERROR 503 on ${model}. High demand. Waiting...`);
                     lastError = "Model is currently experiencing high demand (503).";
