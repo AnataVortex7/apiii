@@ -35,8 +35,11 @@ router.post('/register', async (req, res) => {
 
         let user = await User.findOne({ email });
         
-        if (user && user.isVerified) {
-            return res.status(400).json({ success: false, message: 'User already exists and is verified' });
+        if (user) {
+            const isLegacy = (user.isVerified === false && !user.verificationOtp && !user.otpExpiry);
+            if (user.isVerified || isLegacy) {
+                return res.status(400).json({ success: false, message: 'User already exists' });
+            }
         }
 
         const salt = await bcrypt.genSalt(10);
@@ -128,7 +131,7 @@ router.post('/login', loginLimiter, async (req, res) => {
             return res.status(403).json({ success: false, message: 'Account locked. Try again later.' });
         }
 
-        if (!user.isVerified) {
+        if (user.isVerified === false && user.verificationOtp) {
             return res.status(403).json({ success: false, message: 'Please verify your email first.' });
         }
 

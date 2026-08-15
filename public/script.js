@@ -1,6 +1,6 @@
 
 // ====== GLOBAL FETCH INTERCEPTOR (FOR HTTP-ONLY COOKIES) ======
-const originalFetch = window.fetch;
+const originalFetch = window.fetch.bind(window);
 window.fetch = async function() {
     let [resource, config] = arguments;
     if (typeof resource === 'string' && resource.startsWith('/api/')) {
