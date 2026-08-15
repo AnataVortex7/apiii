@@ -1,3 +1,16 @@
+
+// ====== GLOBAL FETCH INTERCEPTOR (FOR HTTP-ONLY COOKIES) ======
+const originalFetch = window.fetch;
+window.fetch = async function() {
+    let [resource, config] = arguments;
+    if (typeof resource === 'string' && resource.startsWith('/api/')) {
+        config = config || {};
+        config.credentials = 'include';
+    }
+    return originalFetch(resource, config);
+};
+// ===============================================================
+
 // ====== UI LOGIC ======
 
 // State
