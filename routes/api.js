@@ -2,6 +2,16 @@ const express = require('express');
 const router = express.Router();
 const crypto = require('crypto');
 const Razorpay = require('razorpay');
+const fs = require('fs');
+const fsPromises = require('fs').promises;
+const path = require('path');
+const os = require('os');
+const axios = require('axios');
+
+const CACHE_DIR = path.join(os.tmpdir(), 'mpscpyq_images');
+if (!fs.existsSync(CACHE_DIR)) {
+    fs.mkdirSync(CACHE_DIR, { recursive: true });
+}
 
 // Models
 const Question = require('../models/Question');
@@ -68,13 +78,6 @@ router.post('/admin/clear-cache', (req, res) => {
     preloadHierarchy(); // Start preloading again in background
     res.json({ success: true });
 });
-
-const fs = require('fs');
-const path = require('path');
-const CACHE_DIR = path.join(process.cwd(), 'cache');
-if (!fs.existsSync(CACHE_DIR)) {
-    fs.mkdirSync(CACHE_DIR);
-}
 
 // Admin: Fetch Telegram Image as Base64 (Using Cache)
 async function fetchTelegramImageBase64(rawFileId) {
@@ -630,20 +633,9 @@ router.post('/progress/reset', authMiddleware, async (req, res) => {
 // -------------------------------------
 // 5. IMAGE PROXY API
 // -------------------------------------
-const fs = require('fs');
-const fsPromises = require('fs').promises;
-const path = require('path');
-const axios = require('axios');
 
-const os = require('os');
-const CACHE_DIR = path.join(os.tmpdir(), 'mpscpyq_images');
 const MAX_CACHE_SIZE = 900 * 1024 * 1024; // 900 MB
 const TARGET_CACHE_SIZE = 700 * 1024 * 1024; // 700 MB
-
-// Ensure cache directory exists
-if (!fs.existsSync(CACHE_DIR)) {
-    fs.mkdirSync(CACHE_DIR, { recursive: true });
-}
 
 async function cleanupCache() {
     try {
