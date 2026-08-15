@@ -1,6 +1,5 @@
 const axios = require('axios');
 
-// Supported models based on user preference (falling back to standard models)
 const defaultModels = [
     "gemini-1.5-flash", 
     "gemini-1.5-pro", 
@@ -9,65 +8,96 @@ const defaultModels = [
 
 const MODELS = process.env.GEMINI_MODELS ? process.env.GEMINI_MODELS.split(',').map(m => m.trim()).filter(Boolean) : defaultModels;
 
-// Initialize State
+// Track API Keys and Models
 let apiKeys = [];
-let keyState = {}; // { 'key': { 'model': { status: 'Initialized', lastUsed: timestamp } } }
+let keyState = {}; // { 'key': { 'model': { lastUsed: timestamp, cooldownUntil: timestamp, rpmDelayMs: 4000 } } }
+let keysInitialized = false;
+
+function getRpmDelayMs(modelName) {
+    const name = modelName.toLowerCase();
+    if (name.endsWith('lite') || name.endsWith('flash-lite')) {
+        return Math.ceil(60000 / 15); // 15 RPM -> 4000ms
+    } else if (name.endsWith('flash')) {
+        return Math.ceil(60000 / 5);  // 5 RPM -> 12000ms
+    } else {
+        return Math.ceil(60000 / 2);  // 2 RPM -> 30000ms (default/pro)
+    }
+}
 
 function initializeKeys() {
-    if (apiKeys.length === 0 && process.env.GEMINI_API_KEYS) {
+    if (!keysInitialized && process.env.GEMINI_API_KEYS) {
         apiKeys = process.env.GEMINI_API_KEYS.split(',').map(k => k.trim()).filter(k => k);
         apiKeys.forEach(key => {
             keyState[key] = {};
             MODELS.forEach(model => {
                 keyState[key][model] = {
-                    status: 'Initialized',
-                    lastUsed: null
+                    lastUsed: 0,
+                    cooldownUntil: 0,
+                    rpmDelayMs: getRpmDelayMs(model)
                 };
             });
         });
+        keysInitialized = true;
     }
 }
 
-// Simple sleep utility
 const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 
 function getNextAvailableKeyAndModel() {
     initializeKeys();
     if (apiKeys.length === 0) {
-        throw new Error("No GEMINI_API_KEYS configured in environment variables.");
+        throw new Error("No GEMINI_API_KEYS configured.");
     }
 
-    // Find first key and model combination that is not exhausted
+    const now = Date.now();
+    let bestKey = null;
+    let bestModel = null;
+    let minWaitTime = Infinity;
+
     for (let key of apiKeys) {
         for (let model of MODELS) {
-            if (keyState[key] && keyState[key][model]) {
-                const status = keyState[key][model].status;
-                if (!status.includes("429")) {
-                    return { key, model };
-                }
+            const state = keyState[key][model];
+            
+            // If model is on 429 cooldown, skip unless it's the only choice and we calculate wait time
+            let waitTime = 0;
+            if (now < state.cooldownUntil) {
+                waitTime = state.cooldownUntil - now;
+            }
+
+            // Also add RPM delay if needed
+            const timeSinceLastUse = now - state.lastUsed;
+            if (timeSinceLastUse < state.rpmDelayMs) {
+                const rpmWait = state.rpmDelayMs - timeSinceLastUse;
+                waitTime = Math.max(waitTime, rpmWait);
+            }
+
+            if (waitTime === 0) {
+                return { key, model, waitTime: 0 }; // Ready immediately!
+            }
+
+            if (waitTime < minWaitTime) {
+                minWaitTime = waitTime;
+                bestKey = key;
+                bestModel = model;
             }
         }
     }
-    
-    // If all are exhausted, reset them all (to retry after cooldown)
-    console.log("[AI Service] All keys exhausted (429). Resetting state for retry.");
-    apiKeys.forEach(key => {
-        MODELS.forEach(model => {
-            keyState[key][model].status = 'Initialized';
-        });
-    });
-    
-    return { key: apiKeys[0], model: MODELS[0] };
+
+    // None are ready immediately, return the one that will be ready first
+    return { key: bestKey, model: bestModel, waitTime: minWaitTime };
 }
 
 function updateModelState(key, model, status) {
     if (keyState[key] && keyState[key][model]) {
-        keyState[key][model].status = status;
-        keyState[key][model].lastUsed = new Date();
+        keyState[key][model].lastUsed = Date.now();
+        if (status === "Exhausted") {
+            // 60 second cooldown on 429
+            keyState[key][model].cooldownUntil = Date.now() + 60000;
+        }
     }
 }
 
-async function fixQuestionWithAI(questionData, imageBase64) {
+async function fixQuestionWithAI(questionData, imageBase64, onChunk) {
     const prompt = `You are an expert MPSC mentor and state topper. 
 Verify and correct this MPSC question data.
 If there is an image, refer to it to correct the text.
@@ -98,11 +128,16 @@ Output STRICTLY as a JSON object with NO markdown formatting:
     let lastError = null;
 
     while (attempts < 3) {
-        const { key, model } = getNextAvailableKeyAndModel();
+        const { key, model, waitTime } = getNextAvailableKeyAndModel();
         
-        console.log(`[AI Service] Attempt ${attempts+1} using ${model} ...`);
+        if (waitTime > 0) {
+            if (onChunk) onChunk(`\n[System] Waiting ${Math.round(waitTime/1000)}s for RPM limit on ${model}...\n`);
+            await sleep(waitTime);
+        }
 
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`;
+        if (onChunk) onChunk(`\n[System] Attempt ${attempts+1} using ${model}... \nAI Thinking:\n`);
+
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?key=${key}`;
         
         let parts = [];
         if (imageBase64) {
@@ -126,54 +161,60 @@ Output STRICTLY as a JSON object with NO markdown formatting:
         try {
             const resp = await axios.post(url, payload, {
                 headers: { 'Content-Type': 'application/json' },
-                timeout: 30000 // 30s timeout
+                responseType: 'stream',
+                timeout: 30000
             });
 
             updateModelState(key, model, "Success");
 
-            const data = resp.data;
-            if (!data.candidates || data.candidates.length === 0) {
-                throw new Error("Empty candidates in response");
-            }
-            const candidate = data.candidates[0];
+            let fullText = "";
             
-            if (candidate.finishReason === 'SAFETY') {
-                throw new Error("BLOCKED BY SAFETY FILTERS");
-            }
+            // Read SSE stream
+            await new Promise((resolve, reject) => {
+                resp.data.on('data', chunk => {
+                    const lines = chunk.toString().split('\n');
+                    for (const line of lines) {
+                        if (line.startsWith('data: ')) {
+                            try {
+                                const data = JSON.parse(line.substring(6));
+                                if (data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts) {
+                                    const textChunk = data.candidates[0].content.parts[0].text;
+                                    fullText += textChunk;
+                                    if (onChunk) onChunk(textChunk);
+                                }
+                            } catch (e) { }
+                        }
+                    }
+                });
+                resp.data.on('end', resolve);
+                resp.data.on('error', reject);
+            });
 
-            if (!candidate.content || !candidate.content.parts) {
-                throw new Error("Missing 'parts' in response");
-            }
-
-            const textOut = candidate.content.parts[0].text;
-            
-            // Clean markdown if present
-            let cleanText = textOut.trim();
+            let cleanText = fullText.trim();
             if (cleanText.startsWith('\`\`\`json')) cleanText = cleanText.substring(7);
             if (cleanText.endsWith('\`\`\`')) cleanText = cleanText.substring(0, cleanText.length - 3);
             
             const parsed = JSON.parse(cleanText.trim());
+            if (onChunk) onChunk(`\n\n[System] Done!\n`);
             return parsed;
 
         } catch (error) {
             if (error.response) {
                 const status = error.response.status;
                 if (status === 429) {
-                    console.log(`[AI Service] ERROR 429 on ${model}. Rotating model/key.`);
-                    updateModelState(key, model, "Exhausted (Code 429)");
+                    if (onChunk) onChunk(`\n[System] ERROR 429 on ${model}. Rotating model/key...`);
+                    updateModelState(key, model, "Exhausted");
                 } else if (status === 503) {
-                    console.log(`[AI Service] ERROR 503 on ${model}. High demand. Waiting...`);
+                    if (onChunk) onChunk(`\n[System] ERROR 503 on ${model}. High demand. Waiting...`);
                     lastError = "Model is currently experiencing high demand (503).";
-                    await sleep(10000); // wait 10 seconds on 503
+                    await sleep(10000);
                     attempts++;
                 } else {
-                    console.error(`[AI Service] API Error ${status}: ${JSON.stringify(error.response.data)}`);
                     lastError = `API Error ${status}`;
                     attempts++;
                     await sleep(2000);
                 }
             } else {
-                console.error(`[AI Service] Network/Parsing Error: ${error.message}`);
                 lastError = error.message;
                 attempts++;
                 await sleep(2000);

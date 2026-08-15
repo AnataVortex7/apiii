@@ -1441,35 +1441,120 @@ window.fixAllQuestions = async function() {
     if (activeSubject) questionsToFix = questionsToFix.filter(q => q.subject === activeSubject);
     if (activeTopic) questionsToFix = questionsToFix.filter(q => q.topic === activeTopic);
 
-    let successCount = 0;
+    const questionIds = questionsToFix.map(q => q._id);
     
-    for (let i = 0; i < questionsToFix.length; i++) {
-        const qId = questionsToFix[i]._id;
-        if(btnAll) btnAll.innerText = `⏳ Fixing ${i + 1}/${questionsToFix.length}...`;
+    try {
+        const res = await fetch('/api/admin/fix-paper-bg', {
+            method: 'POST',
+            headers: { 
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${token}` 
+            },
+            body: JSON.stringify({ questionIds })
+        });
+        const data = await res.json();
         
-        // Find which mode is active to update the correct button
-        const quizView = document.getElementById('quiz-view');
-        const mode = (quizView && quizView.style.display !== 'none') ? 'quiz' : 'full';
-        
-        const success = await fixQuestion(qId, mode);
-        if (success) successCount++;
-        
-        // Wait a little before next request to play nice
-        await new Promise(r => setTimeout(r, 1000));
+        if (data.success) {
+            localStorage.setItem('activeAiJobId', data.jobId);
+            connectAiLiveStream(data.jobId);
+        } else {
+            alert("Failed to start background job.");
+            if(btnAll) btnAll.disabled = false;
+        }
+    } catch (err) {
+        console.error(err);
+        alert("Network error.");
+        if(btnAll) btnAll.disabled = false;
     }
-    
-    if(btnAll) {
-        btnAll.innerText = `✅ Fixed ${successCount}/${questionsToFix.length} Questions!`;
-        btnAll.style.background = "#10b981";
-        setTimeout(() => {
-            btnAll.disabled = false;
-            btnAll.innerText = "🤖 Fix Complete Paper";
-            btnAll.style.background = "#8b5cf6";
-        }, 3000);
-    }
-    
-    alert(`Finished! Successfully fixed ${successCount} out of ${questionsToFix.length} questions.`);
 };
+
+window.connectAiLiveStream = function(jobId) {
+    if (!jobId) return;
+    
+    const panel = document.getElementById('ai-live-panel');
+    const content = document.getElementById('ai-live-content');
+    if (panel) panel.classList.remove('hidden');
+    
+    const es = new EventSource(`/api/admin/fix-stream/${jobId}`);
+    
+    es.onmessage = function(event) {
+        const data = JSON.parse(event.data);
+        
+        if (data.type === 'init') {
+            content.innerHTML += `<br/><span style="color: #64748b;">[Queue] Job attached. Processing...</span>`;
+        } else if (data.type === 'chunk') {
+            content.innerHTML += data.chunk;
+            content.scrollTop = content.scrollHeight;
+        } else if (data.type === 'question_start') {
+            content.innerHTML = `<span style="color: #f59e0b;">[Queue] Starting Question ${data.index + 1}...</span><br/>`;
+        } else if (data.type === 'question_done') {
+            content.innerHTML += `<br/><span style="color: #10b981;">[Queue] Question ${data.index + 1} Fixed Successfully!</span>`;
+            
+            // Update local state and UI
+            const qIndex = currentQuestions.findIndex(q => q._id === data.question._id);
+            if (qIndex > -1) {
+                currentQuestions[qIndex] = data.question;
+            }
+            const btn = document.getElementById(`btn-fix-full-${data.question._id}`) || document.getElementById(`btn-fix-${data.question._id}`);
+            if (btn) {
+                btn.innerText = "✅ Fixed!";
+                btn.style.background = "#10b981";
+            }
+            setTimeout(() => {
+                const quizView = document.getElementById('quiz-view');
+                if (quizView && quizView.style.display !== 'none') {
+                    renderQuizQuestion(qIndex, currentQuestions);
+                } else {
+                    renderFullPaper(currentQuestions);
+                }
+            }, 500);
+
+        } else if (data.type === 'question_failed') {
+            content.innerHTML += `<br/><span style="color: #ef4444;">[Queue] Question ${data.index + 1} Failed: ${data.error}</span><br/><button onclick="retryAiQuestion('${jobId}', '${currentQuestions[data.index]._id}')" style="background:#ef4444; color:white; border:none; padding:3px 8px; cursor:pointer; margin-top:5px; border-radius:3px;">Retry Question ${data.index + 1}</button>`;
+        } else if (data.type === 'job_done') {
+            content.innerHTML += `<br/><span style="color: #10b981; font-weight:bold;">[Queue] Paper completely fixed!</span>`;
+            es.close();
+            localStorage.removeItem('activeAiJobId');
+            const btnAll = document.getElementById('btn-ai-fix-all');
+            if(btnAll) {
+                btnAll.innerText = '🤖 Fix Complete Paper';
+                btnAll.disabled = false;
+            }
+        }
+    };
+    
+    es.onerror = function() {
+        content.innerHTML += `<br/><span style="color: #ef4444;">[System] Connection lost. Trying to reconnect...</span>`;
+    };
+};
+
+window.retryAiQuestion = async function(jobId, questionId) {
+    try {
+        const res = await fetch('/api/admin/fix-retry', {
+            method: 'POST',
+            headers: { 
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${token}` 
+            },
+            body: JSON.stringify({ jobId, questionId })
+        });
+        const data = await res.json();
+        if (data.success) {
+            const content = document.getElementById('ai-live-content');
+            if (content) content.innerHTML += `<br/><span style="color: #f59e0b;">[Queue] Question added back to queue!</span>`;
+        }
+    } catch (e) {
+        console.error(e);
+    }
+};
+
+// Auto-connect if job was running
+window.addEventListener('load', () => {
+    const activeJobId = localStorage.getItem('activeAiJobId');
+    if (activeJobId && document.getElementById('ai-live-panel')) {
+        connectAiLiveStream(activeJobId);
+    }
+});
 
 
 // ====== ULTRA-STRICT SECURITY LOGIC ======

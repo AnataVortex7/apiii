@@ -143,6 +143,71 @@ async function fetchTelegramImageBase64(rawFileId) {
     return null;
 }
 
+// Expose fetchImageForAI to global so jobManager can use it
+global.fetchImageForAI = fetchImageForAI;
+
+const { createJob, addClientToJob, retryQuestion } = require('../utils/jobManager');
+
+// Admin: Start Background Job for Fixing Paper
+router.post('/admin/fix-paper-bg', authMiddleware, async (req, res) => {
+    try {
+        const user = await User.findById(req.user.id);
+        if (!user || !user.isAdmin) {
+            return res.status(403).json({ success: false, message: 'Forbidden. Admin access required.' });
+        }
+
+        const { questionIds } = req.body;
+        if (!Array.isArray(questionIds) || questionIds.length === 0) {
+            return res.status(400).json({ success: false, message: 'No questions provided.' });
+        }
+
+        // Generate a random job ID
+        const jobId = Math.random().toString(36).substring(2, 15);
+        createJob(jobId, questionIds);
+
+        res.json({ success: true, jobId });
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ success: false, message: 'Internal server error.' });
+    }
+});
+
+// Admin: Stream Job Status (SSE)
+router.get('/admin/fix-stream/:jobId', (req, res) => {
+    const { jobId } = req.params;
+    
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+    // Flush headers to establish SSE connection
+    res.flushHeaders();
+
+    const added = addClientToJob(jobId, res);
+    if (!added) {
+        res.write(`data: ${JSON.stringify({ type: 'error', message: 'Job not found' })}\n\n`);
+        res.end();
+    }
+});
+
+// Admin: Retry a failed question in a job
+router.post('/admin/fix-retry', authMiddleware, async (req, res) => {
+    try {
+        const user = await User.findById(req.user.id);
+        if (!user || !user.isAdmin) return res.status(403).json({ success: false, message: 'Forbidden.' });
+
+        const { jobId, questionId } = req.body;
+        const retried = retryQuestion(jobId, questionId);
+        
+        if (retried) {
+            res.json({ success: true });
+        } else {
+            res.status(400).json({ success: false, message: 'Job or question not found' });
+        }
+    } catch (err) {
+        res.status(500).json({ success: false });
+    }
+});
+
 // Admin: Fix Question with AI
 router.post('/admin/fix-question', authMiddleware, async (req, res) => {
     try {
