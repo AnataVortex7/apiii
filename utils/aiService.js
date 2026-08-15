@@ -140,7 +140,8 @@ Output STRICTLY as a JSON object with NO markdown formatting:
             await sleep(waitTime);
         }
 
-        if (onChunk) onChunk(`\n[System] Attempt ${attempts+1} using ${model}... \nAI Thinking:\n`);
+        const keySuffix = key.substring(key.length - 4);
+        if (onChunk) onChunk(`\n[System] Attempt ${attempts+1} | Model: ${model} | Key: ...${keySuffix}\nAI Thinking:\n`);
 
         const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?key=${key}`;
         
@@ -174,14 +175,21 @@ Output STRICTLY as a JSON object with NO markdown formatting:
 
             let fullText = "";
             
-            // Read SSE stream
+            // Read SSE stream properly with a buffer
             await new Promise((resolve, reject) => {
+                let buffer = '';
                 resp.data.on('data', chunk => {
-                    const lines = chunk.toString().split('\n');
-                    for (const line of lines) {
+                    buffer += chunk.toString();
+                    let lines = buffer.split('\n');
+                    buffer = lines.pop(); // keep incomplete line
+                    
+                    for (let line of lines) {
+                        line = line.trim();
                         if (line.startsWith('data: ')) {
+                            const dataStr = line.substring(6).trim();
+                            if (!dataStr) continue;
                             try {
-                                const data = JSON.parse(line.substring(6));
+                                const data = JSON.parse(dataStr);
                                 if (data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts) {
                                     const textChunk = data.candidates[0].content.parts[0].text;
                                     fullText += textChunk;
@@ -191,13 +199,29 @@ Output STRICTLY as a JSON object with NO markdown formatting:
                         }
                     }
                 });
-                resp.data.on('end', resolve);
+                resp.data.on('end', () => {
+                    if (buffer.trim().startsWith('data: ')) {
+                        try {
+                            const data = JSON.parse(buffer.trim().substring(6).trim());
+                            if (data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts) {
+                                fullText += data.candidates[0].content.parts[0].text;
+                            }
+                        } catch(e) {}
+                    }
+                    resolve();
+                });
                 resp.data.on('error', reject);
             });
 
             let cleanText = fullText.trim();
             if (cleanText.startsWith('\`\`\`json')) cleanText = cleanText.substring(7);
             if (cleanText.endsWith('\`\`\`')) cleanText = cleanText.substring(0, cleanText.length - 3);
+            
+            const firstBrace = cleanText.indexOf('{');
+            const lastBrace = cleanText.lastIndexOf('}');
+            if (firstBrace !== -1 && lastBrace !== -1) {
+                cleanText = cleanText.substring(firstBrace, lastBrace + 1);
+            }
             
             const parsed = JSON.parse(cleanText.trim());
             if (onChunk) onChunk(`\n\n[System] Done!\n`);

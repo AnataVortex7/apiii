@@ -1398,47 +1398,25 @@ window.panImage = function(dx, dy) {
 // ====== AI FIX QUESTION LOGIC (ADMIN) ======
 window.fixQuestion = async function(qId, mode = 'quiz') {
     const btn = document.getElementById(mode === 'full' ? `btn-fix-full-${qId}` : `btn-fix-${qId}`);
-    if (!btn) return;
-
-    const originalText = btn.innerText;
-    btn.innerText = "⏳ Fixing...";
-    btn.disabled = true;
+    if (btn) {
+        btn.innerText = "⏳ Queued...";
+        btn.disabled = true;
+    }
 
     try {
-        const res = await fetch('/api/admin/fix-question', {
+        const res = await fetch('/api/admin/fix-paper-bg', {
             method: 'POST',
             headers: { 
                 'Content-Type': 'application/json',
                 'Authorization': `Bearer ${token}` 
             },
-            body: JSON.stringify({ questionId: qId })
+            body: JSON.stringify({ questionIds: [qId] })
         });
         const data = await res.json();
         
         if (data.success) {
-            btn.innerText = "✅ Fixed!";
-            btn.style.background = "#10b981"; // green
-            
-            // Update local state
-            const qIndex = currentQuestions.findIndex(q => q._id === qId);
-            if (qIndex > -1) {
-                currentQuestions[qIndex] = data.question;
-            }
-
-            // Remove user answer cache for this question since it was fixed (to allow re-attempt)
-            if (userAnswers[qId]) {
-                delete userAnswers[qId];
-                localStorage.setItem('mpsc_user_answers', JSON.stringify(userAnswers));
-            }
-
-            // Small delay then re-render
-            setTimeout(() => {
-                if (mode === 'full') {
-                    renderFullPaper(currentQuestions);
-                } else {
-                    renderQuizQuestion(qIndex, currentQuestions);
-                }
-            }, 1000);
+            localStorage.setItem('activeAiJobId', data.jobId);
+            connectAiLiveStream(data.jobId);
             return true;
         } else {
             btn.innerText = "❌ Failed";
