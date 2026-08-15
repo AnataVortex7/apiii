@@ -115,7 +115,7 @@ CRITICAL INSTRUCTIONS ON FACT-CHECKING & CONFIRMATION BIAS:
 CRITICAL INSTRUCTIONS FOR QUESTION TEXT (fixed_text):
 1. DO NOT truncate, summarize, or omit ANY part of the original question text. Every single sentence, list item, or matching group MUST be preserved.
 2. For 'Match the Pairs' (जोड्या जुळवा) questions, you MUST explicitly include BOTH Group A (गट अ) and Group B (गट ब) exactly as they are. Never omit the matching targets.
-3. Your only job for `fixed_text` is to fix spelling, punctuation, or grammatical errors. DO NOT remove content.
+3. Your only job for 'fixed_text' is to fix spelling, punctuation, or grammatical errors. DO NOT remove content.
 
 CRITICAL INSTRUCTION FOR INCORRECT/CANCELLED QUESTIONS:
 If NO option is exactly correct, OR if MULTIPLE options are correct (which means MPSC should cancel the question), set "correct_answer_option": "#". 
