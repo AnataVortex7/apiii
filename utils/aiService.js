@@ -71,6 +71,9 @@ async function fixQuestionWithAI(questionData, imageBase64) {
     const prompt = `You are an expert MPSC mentor and state topper. 
 Verify and correct this MPSC question data.
 If there is an image, refer to it to correct the text.
+CRITICAL INSTRUCTION: DO NOT blindly trust the 'Current Final Answer Key', 'Current Explanation' or 'Options'. 
+Solve the question yourself independently first, regardless of the subject (History, Geography, Science, Math, etc.). 
+If the 'Current Final Answer Key' is incorrect, completely ignore it and provide the REAL correct answer option (1-4).
 If the explanation is wrong, rewrite it to be a VERY DEEP, EXHAUSTIVE, and COMPLETE explanation in Marathi (at least 200 words).
 If the options are wrong, fix them. If the correct answer is wrong, fix it.
 DO NOT provide any study advice. Provide factual, strictly accurate explanations.
