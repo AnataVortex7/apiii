@@ -91,7 +91,7 @@ async function processJob(jobId) {
             console.error(`Job ${jobId} Question ${qObj.id} failed:`, error);
             qObj.status = 'failed';
             qObj.error = error.message;
-            broadcast(jobId, { type: 'question_failed', index: qIndex, error: error.message });
+            broadcast(jobId, { type: 'question_failed', index: qIndex, id: qObj.id, error: error.message });
         }
     }
 
