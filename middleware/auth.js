@@ -4,12 +4,20 @@ const User = require('../models/User'); // ADDED THIS
 const JWT_SECRET = process.env.JWT_SECRET || 'super_secret_jwt_key_mpsc_portal_123';
 
 const authMiddleware = (req, res, next) => {
-    const authHeader = req.header('Authorization');
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
-        return res.status(401).json({ success: false, message: 'Access Denied. No token provided.' });
+    let token = null;
+
+    if (req.cookies && req.cookies.jwt) {
+        token = req.cookies.jwt;
+    } else {
+        const authHeader = req.header('Authorization');
+        if (authHeader && authHeader.startsWith('Bearer ')) {
+            token = authHeader.split(' ')[1];
+        }
     }
 
-    const token = authHeader.split(' ')[1];
+    if (!token) {
+        return res.status(401).json({ success: false, message: 'Access Denied. No token provided.' });
+    }
 
     try {
         const decoded = jwt.verify(token, JWT_SECRET);
@@ -42,6 +50,7 @@ const requireSubscription = async (req, res, next) => {
         }
         next();
     } catch (err) {
+        console.error("Auth Middleware Error:", err);
         return res.status(500).json({ success: false, message: 'Internal auth error' });
     }
 };

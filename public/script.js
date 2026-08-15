@@ -2,12 +2,14 @@
 
 // State
 let token = localStorage.getItem('jwtToken');
-let currentUser = null; // { email, isSubscribed }
+let currentUser = JSON.parse(localStorage.getItem('currentUser')) || null; // { email, isSubscribed }
+let userAnswers = JSON.parse(localStorage.getItem('mpsc_user_answers')) || {};
 
 document.addEventListener('DOMContentLoaded', () => {
     // Check Auth State
     if (token) {
         // Assume valid for now, load dashboard
+        if (currentUser) updateProfileUI();
         showSection('dashboard-section');
         loadDashboard();
     } else {
@@ -21,6 +23,17 @@ function showSection(sectionId) {
     document.getElementById(sectionId).classList.add('active');
 }
 
+// ====== VIEW SWITCHING ======
+function switchView(viewId) {
+    document.querySelectorAll('.view-mode').forEach(v => v.classList.remove('active'));
+    document.getElementById(viewId).classList.add('active');
+    window.scrollTo(0, 0);
+
+    const floatingStats = document.getElementById('floating-stats');
+    if (viewId === 'dashboard') {
+        if (floatingStats) floatingStats.classList.add('hidden');
+    }
+}
 // Mode Switching (Quiz / Full Paper)
 function switchMode(mode) {
     const btnQuiz = document.getElementById('btn-quiz');
@@ -28,38 +41,60 @@ function switchMode(mode) {
     const quizView = document.getElementById('quiz-view');
     const fullView = document.getElementById('full-view');
 
+    const floatingStats = document.getElementById('floating-stats');
     if (mode === 'quiz') {
-        btnQuiz.classList.add('active');
-        btnFull.classList.remove('active');
-        quizView.classList.add('active');
-        fullView.classList.remove('active');
+        btnQuiz.classList.add('btn-primary');
+        btnQuiz.classList.remove('btn-outline');
+        btnFull.classList.remove('btn-primary');
+        btnFull.classList.add('btn-outline');
+        quizView.style.display = 'block';
+        fullView.style.display = 'none';
+        if (floatingStats) floatingStats.classList.add('hidden');
     } else {
-        btnFull.classList.add('active');
-        btnQuiz.classList.remove('active');
-        fullView.classList.add('active');
-        quizView.classList.remove('active');
+        btnFull.classList.add('btn-primary');
+        btnFull.classList.remove('btn-outline');
+        btnQuiz.classList.remove('btn-primary');
+        btnQuiz.classList.add('btn-outline');
+        quizView.style.display = 'none';
+        fullView.style.display = 'block';
+        if (floatingStats) floatingStats.classList.remove('hidden');
     }
+}
+
+// ====== DEVICE IDENTIFICATION ======
+let currentDeviceId = localStorage.getItem('mpscpyq_device_id');
+if (!currentDeviceId) {
+    // Generate a robust UUID for this browser
+    currentDeviceId = 'device_' + Math.random().toString(36).substr(2, 9) + '_' + Date.now().toString(36);
+    localStorage.setItem('mpscpyq_device_id', currentDeviceId);
 }
 
 // ====== AUTHENTICATION ======
 function toggleAuth(type) {
     const loginForm = document.getElementById('login-form');
     const registerForm = document.getElementById('register-form');
+    const verifyForm = document.getElementById('verify-form');
     const tabs = document.querySelectorAll('.auth-tab');
-    const msg = document.getElementById('auth-message');
-    msg.innerText = '';
-
-    tabs.forEach(t => t.classList.remove('active'));
+    document.getElementById('auth-message').innerText = '';
     
     if (type === 'login') {
         loginForm.classList.remove('hidden');
         registerForm.classList.add('hidden');
+        if(verifyForm) verifyForm.classList.add('hidden');
         tabs[0].classList.add('active');
-    } else {
+        tabs[1].classList.remove('active');
+    } else if (type === 'register') {
         registerForm.classList.remove('hidden');
         loginForm.classList.add('hidden');
+        if(verifyForm) verifyForm.classList.add('hidden');
         tabs[1].classList.add('active');
+        tabs[0].classList.remove('active');
+    } else if (type === 'verify') {
+        if(verifyForm) verifyForm.classList.remove('hidden');
+        registerForm.classList.add('hidden');
+        loginForm.classList.add('hidden');
     }
+}
 }
 
 document.getElementById('login-form').addEventListener('submit', async (e) => {
@@ -74,21 +109,30 @@ document.getElementById('login-form').addEventListener('submit', async (e) => {
         const res = await fetch('/api/auth/login', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ email, password })
+            body: JSON.stringify({ email, password, deviceId: currentDeviceId })
         });
         const data = await res.json();
         
         if (data.success) {
-            msg.innerText = 'Login successful! Redirecting...';
-            msg.style.color = 'var(--success)';
-            setTimeout(() => {
-                token = data.token;
-                currentUser = data.user;
-                localStorage.setItem('jwtToken', token);
-                localStorage.setItem('currentUser', JSON.stringify(currentUser));
-                showSection('dashboard-section');
-                loadDashboard();
-            }, 1000);
+            localStorage.setItem('jwtToken', data.token);
+            localStorage.setItem('currentUser', JSON.stringify(data.user));
+            
+            // Pre-cache progress from DB
+            try {
+                const progRes = await fetch('/api/progress/dashboard', {
+                    headers: { 'Authorization': `Bearer ${data.token}` }
+                });
+                const progData = await progRes.json();
+                if (progData.success && progData.data && progData.data.answers) {
+                    localStorage.setItem('mpsc_user_answers', JSON.stringify(progData.data.answers));
+                    userAnswers = progData.data.answers; // update live cache
+                }
+            } catch (e) {
+                console.warn("Failed to fetch progress on login", e);
+            }
+
+            alert('Login successful!');
+            window.location.reload();
         } else {
             msg.innerText = data.message || 'Invalid email or password.';
             msg.style.color = 'var(--error)';
@@ -111,7 +155,7 @@ document.getElementById('register-form').addEventListener('submit', async (e) =>
         const res = await fetch('/api/auth/register', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ email, password })
+            body: JSON.stringify({ email, password, deviceId: currentDeviceId })
         });
         const data = await res.json();
         
@@ -119,7 +163,11 @@ document.getElementById('register-form').addEventListener('submit', async (e) =>
             msg.innerText = 'Registration successful! Please login.';
             msg.style.color = 'var(--success)';
             setTimeout(() => {
-                toggleAuth('login');
+                if(res.url.includes('register')) { 
+    document.getElementById('verify-email').value = document.getElementById('reg-email').value;
+    toggleAuth('verify');
+    document.getElementById('auth-message').innerHTML = '<span style="color:var(--success);">OTP sent to your email.</span>';
+} else { toggleAuth('login'); }
                 const newMsg = document.getElementById('auth-message');
                 newMsg.innerText = 'Registration successful! Please login.';
                 newMsg.style.color = 'var(--success)';
@@ -142,6 +190,136 @@ function logout() {
     showSection('auth-section');
 }
 
+// ====== PROFILE TOGGLE & UPDATE ======
+window.updateProfileUI = function() {
+    if (!currentUser) return;
+    try {
+        document.getElementById('profile-name').innerText = currentUser.email.split('@')[0];
+        document.getElementById('modal-email').innerText = currentUser.email;
+        
+        if (currentUser.isSubscribed) {
+            document.getElementById('modal-sub').innerText = currentUser.subscriptionPlan || "Premium";
+            document.getElementById('modal-sub').style.color = "#10b981"; // green
+            
+            if (currentUser.subscriptionExpiry) {
+                const expiryDate = new Date(currentUser.subscriptionExpiry).toLocaleDateString();
+                document.getElementById('modal-expiry').innerText = expiryDate;
+            } else {
+                document.getElementById('modal-expiry').innerText = "Lifetime";
+            }
+        } else {
+            document.getElementById('modal-sub').innerText = "Free (Not Subscribed)";
+            document.getElementById('modal-sub').style.color = "var(--text-secondary)";
+            document.getElementById('modal-expiry').innerText = "N/A";
+        }
+
+        // Hide free trial button if already used
+        if (currentUser.hasUsedFreeTrial) {
+            const trialContainer = document.getElementById('free-trial-container');
+            if (trialContainer) trialContainer.style.display = 'none';
+        }
+
+    } catch (e) {
+        console.warn("Profile UI elements not found:", e);
+    }
+}
+
+window.toggleProfileModal = function() {
+    const modal = document.getElementById('profile-modal');
+    if (modal.style.display === 'flex') {
+        modal.style.display = 'none';
+        modal.classList.remove('show');
+    } else {
+        modal.style.display = 'flex';
+        void modal.offsetWidth; 
+        modal.classList.add('show');
+    }
+};
+
+
+window.toggleJumpGrid = function() {
+    const grid = document.getElementById('jump-grid-container');
+    if (grid.style.display === 'none') {
+        grid.style.display = 'block';
+    } else {
+        grid.style.display = 'none';
+    }
+};
+
+// ====== FORGOT PASSWORD ======
+function toggleForgotPasswordModal() {
+    const modal = document.getElementById('forgot-password-modal');
+    if (modal.classList.contains('show')) {
+        modal.classList.remove('show');
+        setTimeout(() => modal.style.display = 'none', 300);
+    } else {
+        modal.style.display = 'flex';
+        void modal.offsetWidth; // trigger reflow
+        modal.classList.add('show');
+        document.getElementById('fp-step-1').classList.remove('hidden');
+        document.getElementById('fp-step-2').classList.add('hidden');
+        document.getElementById('fp-message').innerText = '';
+    }
+}
+
+async function requestOtp() {
+    const email = document.getElementById('fp-email').value;
+    const msg = document.getElementById('fp-message');
+    if (!email) { msg.innerText = 'Please enter your email.'; msg.style.color = 'red'; return; }
+    
+    msg.innerText = 'Sending OTP...'; msg.style.color = 'var(--text-color)';
+    try {
+        const res = await fetch('/api/auth/forgot-password', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email })
+        });
+        const data = await res.json();
+        if (data.success) {
+            msg.innerText = data.message;
+            msg.style.color = 'green';
+            document.getElementById('fp-step-1').classList.add('hidden');
+            document.getElementById('fp-step-2').classList.remove('hidden');
+        } else {
+            msg.innerText = data.message || 'Error sending OTP.';
+            msg.style.color = 'red';
+        }
+    } catch (e) {
+        msg.innerText = 'Network error.'; msg.style.color = 'red';
+    }
+}
+
+async function resetPasswordWithOtp() {
+    const email = document.getElementById('fp-email').value;
+    const otp = document.getElementById('fp-otp').value;
+    const newPassword = document.getElementById('fp-new-password').value;
+    const msg = document.getElementById('fp-message');
+    
+    if (!otp || !newPassword) { msg.innerText = 'Please fill all fields.'; msg.style.color = 'red'; return; }
+    
+    msg.innerText = 'Resetting password...'; msg.style.color = 'var(--text-color)';
+    try {
+        const res = await fetch('/api/auth/verify-reset-password', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email, otp, newPassword })
+        });
+        const data = await res.json();
+        if (data.success) {
+            msg.innerText = 'Password reset successfully! You can now login.';
+            msg.style.color = 'green';
+            setTimeout(() => {
+                toggleForgotPasswordModal();
+            }, 3000);
+        } else {
+            msg.innerText = data.message || 'Error resetting password.';
+            msg.style.color = 'red';
+        }
+    } catch (e) {
+        msg.innerText = 'Network error.'; msg.style.color = 'red';
+    }
+}
+
 // ====== DASHBOARD ======
 async function loadDashboard() {
     const grid = document.getElementById('exam-grid');
@@ -149,33 +327,41 @@ async function loadDashboard() {
 
     try {
         const res = await fetch('/api/exams/hierarchy', {
-            headers: { 'Authorization': `Bearer ${token}` }
+            headers: {  }
         });
         const data = await res.json();
         
         if (data.success) {
+            // Fetch progress for this user to display attempted stats
+            let progressSectionWise = {};
+            try {
+                const progRes = await fetch('/api/progress/dashboard', {
+                    headers: {  }
+                });
+                const progData = await progRes.json();
+                if (progData.success && progData.data) {
+                    if (progData.data.sectionWise) {
+                        progressSectionWise = progData.data.sectionWise;
+                    }
+                    if (progData.data.answers) {
+                        localStorage.setItem('mpsc_user_answers', JSON.stringify(progData.data.answers));
+                        userAnswers = progData.data.answers;
+                    }
+                }
+            } catch (e) { console.warn("Failed to fetch dashboard progress stats"); }
+
             grid.innerHTML = '';
-            // data.data is grouped by Year
-            data.data.forEach(yearGroup => {
-                const yearExam = yearGroup._id;
-                
-                // Calculate total questions across all subjects
-                const totalQuestions = yearGroup.exams.reduce((sum, exam) => sum + exam.count, 0);
-                
-                const card = document.createElement('div');
-                card.className = 'exam-card';
-                card.innerHTML = `
-                    <h3>${yearExam || 'Unknown Exam'}</h3>
-                    <p>${yearGroup.exams.length} Subjects Included</p>
-                    <span class="meta">${totalQuestions} Total Questions</span>
-                `;
-                // Pass only yearExam, meaning "load full exam"
-                card.onclick = () => openTest(yearExam);
-                grid.appendChild(card);
-            });
-            if (data.data.length === 0) {
-                grid.innerHTML = '<p style="color:var(--text-secondary);">No exams found in database.</p>';
+            
+            // Global variable for current filter state
+            if (typeof window.currentExamFilter === 'undefined') {
+                window.currentExamFilter = 'all';
             }
+            
+            // Store fetched data globally for filtering
+            window.allExamsData = data.data;
+            window.progressSectionWise = progressSectionWise;
+            
+            renderExamGrid();
         } else {
             grid.innerHTML = '<p style="color:var(--error);">Failed to load dashboard.</p>';
         }
@@ -184,20 +370,213 @@ async function loadDashboard() {
     }
 }
 
+// Exam filtering and rendering
+function filterExams(category, btnElement) {
+    window.currentExamFilter = category;
+    
+    // Update active tab UI
+    document.querySelectorAll('.tab-btn').forEach(btn => btn.classList.remove('active'));
+    if (btnElement) btnElement.classList.add('active');
+    
+    renderExamGrid();
+}
+
+window.dashboardMode = 'exam';
+
+window.switchDashboardMode = function(mode) {
+    window.dashboardMode = mode;
+    document.getElementById('mode-exam-btn').classList.remove('active');
+    document.getElementById('mode-subject-btn').classList.remove('active');
+    document.getElementById('mode-' + mode + '-btn').classList.add('active');
+    
+    if (mode === 'subject') {
+        document.getElementById('exam-tabs').style.display = 'none';
+        renderSubjectGrid();
+    } else {
+        document.getElementById('exam-tabs').style.display = 'flex';
+        renderExamGrid();
+    }
+}
+
+function renderSubjectGrid() {
+    const grid = document.getElementById('exam-grid');
+    if (!grid || !window.allExamsData) return;
+    grid.innerHTML = '';
+    
+    // Group by Subject
+    const subjectMap = {};
+    window.allExamsData.forEach(examGroup => {
+        if (examGroup.exams) {
+            examGroup.exams.forEach(ex => {
+                if (!subjectMap[ex.subject]) subjectMap[ex.subject] = { count: 0, subject: ex.subject };
+                subjectMap[ex.subject].count += ex.count;
+            });
+        }
+    });
+    
+    const subjects = Object.values(subjectMap).sort((a, b) => b.count - a.count);
+    
+    if (subjects.length === 0) {
+        grid.innerHTML = '<p style="color:var(--text-secondary);">No subjects found.</p>';
+        return;
+    }
+    
+    subjects.forEach(sub => {
+        const card = document.createElement('div');
+        card.className = 'exam-card';
+        card.style.position = 'relative';
+        
+        card.innerHTML = `
+            <h3 title="${sub.subject}">${sub.subject}</h3>
+            <p>All Exams</p>
+            <span class="meta">${sub.count} Total Questions</span>
+        `;
+        
+        // Pass null for examId, and sub.subject for subject
+        card.onclick = () => openTest(null, sub.subject);
+        grid.appendChild(card);
+    });
+}
+
+function renderExamGrid() {
+    if (window.dashboardMode !== 'exam') return;
+    const grid = document.getElementById('exam-grid');
+    if (!grid || !window.allExamsData) return;
+    
+    grid.innerHTML = '';
+    const freeExamName = "Maharashtra Subordinate Services Non-Gazetted, Group-b Preliminar 2020";
+    
+    // Process and sort exams
+    let exams = [...window.allExamsData];
+    
+    // Sort by year (descending) extracted from name
+    exams.sort((a, b) => {
+        const idA = a._id || '';
+        const idB = b._id || '';
+        const yearA = idA.match(/\d{4}/) ? parseInt(idA.match(/\d{4}/)[0]) : 0;
+        const yearB = idB.match(/\d{4}/) ? parseInt(idB.match(/\d{4}/)[0]) : 0;
+        if (yearA !== yearB) return yearB - yearA; // Newest first
+        return idA.localeCompare(idB);
+    });
+    
+    // Pin the free exam to the top
+    const freeExamIndex = exams.findIndex(e => e._id === freeExamName);
+    if (freeExamIndex > -1) {
+        const freeExam = exams.splice(freeExamIndex, 1)[0];
+        exams.unshift(freeExam); // Add to beginning
+    }
+    
+    // Filter based on selected tab
+    const filter = window.currentExamFilter || 'all';
+    if (filter === 'mains') {
+        exams = exams.filter(e => /main|paper 1|paper 2|p\s?1|p\s?2|paper-1|paper-2/i.test(e._id));
+    } else if (filter === 'prelims') {
+        exams = exams.filter(e => !(/main|paper 1|paper 2|p\s?1|p\s?2|paper-1|paper-2/i.test(e._id)));
+    }
+    
+    if (exams.length === 0) {
+        grid.innerHTML = '<p style="color:var(--text-secondary);">No exams found in this category.</p>';
+        return;
+    }
+    
+    exams.forEach(yearGroup => {
+        const yearExam = yearGroup._id;
+        
+        // Calculate total questions across all subjects
+        const totalQuestions = yearGroup.exams.reduce((sum, exam) => sum + exam.count, 0);
+        
+        const stats = window.progressSectionWise[yearExam] || { solved: 0, correct: 0 };
+        const isFree = (yearExam && yearExam.toLowerCase().includes('preliminar 2020'));
+        
+        const card = document.createElement('div');
+        card.className = 'exam-card';
+        card.style.position = 'relative';
+        if (isFree) {
+            card.style.border = '2px solid var(--accent)';
+        }
+        
+        card.innerHTML = `
+            ${isFree ? '<span style="position:absolute; top:-10px; right:10px; background:var(--accent); color:#fff; padding:2px 8px; border-radius:12px; font-size:0.75rem; font-weight:bold;">FREE</span>' : ''}
+            <h3 title="${yearExam || 'Unknown Exam'}">${yearExam || 'Unknown Exam'}</h3>
+            <p>${yearGroup.exams.length} Subjects Included</p>
+            <span class="meta">${totalQuestions} Total Questions</span>
+            <div style="margin-top: 10px; font-size: 0.9rem; color: var(--accent);">
+                Attempted: ${stats.solved} / ${totalQuestions}
+            </div>
+            ${stats.solved > 0 ? `<button class="btn btn-outline" style="width: 100%; margin-top: 15px; font-size: 0.85rem; padding: 5px; border-color: var(--error); color: var(--error);" onclick="event.stopPropagation(); resetProgress('${yearExam}')">Reset Progress</button>` : ''}
+        `;
+        
+        card.onclick = () => openTest(yearExam);
+        grid.appendChild(card);
+    });
+}
+
+// Reset Progress Function
+async function resetProgress(examId) {
+    if (!confirm(`Are you sure you want to reset all your progress for "${examId}"?`)) return;
+
+    try {
+        const userToken = localStorage.getItem('jwtToken');
+        const res = await fetch('/api/progress/reset', {
+            method: 'POST',
+            headers: { 
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${userToken}` 
+            },
+            body: JSON.stringify({ section: examId })
+        });
+        const data = await res.json();
+        
+        if (data.success) {
+            // Also wipe from local cache
+            if (userAnswers) {
+                for (const qId in userAnswers) {
+                    if (userAnswers[qId].section === examId) {
+                        delete userAnswers[qId];
+                    }
+                }
+                localStorage.setItem('mpsc_user_answers', JSON.stringify(userAnswers));
+            }
+            alert(`Progress for ${examId} has been reset.`);
+            loadDashboard(); // Reload UI
+        } else {
+            alert('Failed to reset progress.');
+        }
+    } catch (err) {
+        alert('Error resetting progress.');
+    }
+}
+
 // ====== TEST LOGIC ======
 let currentQuestions = [];
 let currentQIndex = 0;
 
-async function openTest(yearExam) {
+window.showGlobalLoader = function(text = "Loading...") {
+    const loader = document.getElementById('global-loader');
+    if (loader) {
+        document.getElementById('global-loader-text').innerText = text;
+        loader.style.display = 'flex';
+    }
+}
+
+window.hideGlobalLoader = function() {
+    const loader = document.getElementById('global-loader');
+    if (loader) loader.style.display = 'none';
+}
+
+async function openTest(yearExam, subject = null) {
+    showGlobalLoader("Loading Exam Paper...");
     // Attempt to load questions
     try {
+        const bodyData = {};
+        if (yearExam) bodyData.year_exam = yearExam;
+        if (subject) bodyData.subject = subject;
+
         const res = await fetch('/api/questions', {
             method: 'POST',
             headers: { 
-                'Content-Type': 'application/json',
-                'Authorization': `Bearer ${token}` 
-            },
-            body: JSON.stringify({ year_exam: yearExam })
+                'Content-Type': 'application/json'},
+            body: JSON.stringify(bodyData)
         });
         
         const data = await res.json();
@@ -215,7 +594,13 @@ async function openTest(yearExam) {
                 return;
             }
             
-            document.getElementById('test-title').innerText = `${yearExam}`;
+            if (document.getElementById('test-title')) {
+                document.getElementById('test-title').innerText = yearExam ? `${yearExam}` : `${subject} (All Exams)`;
+            } else if (document.getElementById('crumb-year')) {
+                document.getElementById('crumb-year').innerText = yearExam ? `${yearExam}` : `${subject} (All Exams)`;
+                if (document.getElementById('crumb-exam')) document.getElementById('crumb-exam').innerText = '';
+                if (document.getElementById('crumb-subject')) document.getElementById('crumb-subject').innerText = '';
+            }
             
             // Render Filters
             renderSubjectFilters();
@@ -227,10 +612,16 @@ async function openTest(yearExam) {
             // Default to Full Paper Mode
             switchMode('full');
         } else {
-            alert(data.message || 'Error fetching questions.');
+            if (data.message && data.message.includes('Subscription')) {
+                showSection('payment-section');
+            } else {
+                alert(data.message || 'Error fetching questions.');
+            }
         }
     } catch (err) {
         alert('Server error.');
+    } finally {
+        hideGlobalLoader();
     }
 }
 
@@ -241,28 +632,89 @@ function renderQuizQuestion(index, questions = currentQuestions) {
 
     let html = `
         <div class="q-header">
-            <span class="q-num">Question ${index + 1} of ${currentQuestions.length}</span>
+            <span class="q-num">Question ${q.qnum || index + 1}</span>
+            <span style="float: right; font-size: 0.85rem; color: var(--text-secondary); text-align: right;">
+                ${q.official_exam_name || ''} <br>
+                ${q.exam_date ? `(${q.exam_date})` : ''}
+            </span>
         </div>
-        <div class="q-text">
-            ${q.text || 'No text available'}
+        <div class="q-text" style="clear: both; padding-top: 10px;">`;
+        
+        // Handle Passages
+        if (q.passage_text && q.passage_text !== "null") {
+            html += `<div style="margin-bottom: 20px; padding: 15px; background: var(--hover-color); border-radius: 8px; border-left: 4px solid var(--primary-color); font-size: 0.95rem; line-height: 1.6;"><strong>Passage:</strong><br><br>${q.passage_text.replace(/\n/g, '<br>')}</div>`;
+        } else if (q.passage_marathi && q.passage_marathi !== "null") {
+            html += `<div style="margin-bottom: 20px; padding: 15px; background: var(--hover-color); border-radius: 8px; border-left: 4px solid var(--primary-color); font-size: 0.95rem; line-height: 1.6;"><strong>Passage:</strong><br><br>${q.passage_marathi.replace(/\n/g, '<br>')}</div>`;
+        }
+        
+        if (q.passage_english && q.passage_english !== "null") {
+            html += `<div style="margin-bottom: 20px; padding: 15px; background: var(--hover-color); border-radius: 8px; border-left: 4px solid var(--primary-color); font-size: 0.95rem; line-height: 1.6;"><strong>Passage (English):</strong><br><br>${q.passage_english.replace(/\n/g, '<br>')}</div>`;
+        }
+        
+        if (q.has_diagram_or_passage && (!q.passage_marathi || q.passage_marathi === "null") && (!q.passage_english || q.passage_english === "null") && (!q.passage_text || q.passage_text === "null")) {
+            html += `<div style="margin-bottom: 20px; padding: 15px; background: var(--hover-color); border-radius: 8px; border-left: 4px solid #f59e0b; font-size: 0.95rem;">
+                <strong>Note:</strong> This question contains a diagram. Please click "View Original Image" below to see it.
+                ${q.diagram_description ? `<br><br><strong>Diagram Description:</strong> ${q.diagram_description}` : ''}
+            </div>`;
+        }
+
+        html += `<h4>Q${q.qnum || index + 1}. ${q.text ? q.text.replace(/\n/g, '<br>') : ''}</h4>
+            ${q.text_eng ? `<p style="${q.text ? 'color: var(--text-secondary); margin-top: 10px;' : ''}">${q.text_eng.replace(/\n/g, '<br>')}</p>` : ''}
+            ${!q.text && !q.text_eng ? '<p>No text available</p>' : ''}
         </div>
     `;
 
     if (q.original_image_url) {
-        html += `<img src="/api/image/${q.original_image_url}" style="max-width:100%; margin-bottom:15px; border-radius:8px; cursor:pointer;" onclick="openImageModal('/api/image/${q.original_image_url}')">`;
+        const fileIdStr = typeof q.original_image_url === 'object' ? encodeURIComponent(JSON.stringify(q.original_image_url)) : q.original_image_url;
+        html += `<button class="btn btn-secondary" style="margin-bottom: 15px;" onclick="openImageModal('${fileIdStr}')">👁 View Original Image</button>`;
     }
 
     html += `<div class="options">`;
     const options = q.options && q.options.length > 0 ? q.options : [];
+    const optionsEng = q.options_eng && q.options_eng.length > 0 ? q.options_eng : [];
+    const maxLen = Math.max(options.length, optionsEng.length);
     const correctOptIndex = parseInt(q.correct_answer_option || q.final_answer_key || q.answer_key) - 1;
 
-    options.forEach((opt, idx) => {
-        const isCorrect = idx === correctOptIndex;
-        html += `<div class="option" onclick="selectOption(this, ${isCorrect}, '${q._id}', 'quiz')">${opt}</div>`;
-    });
-    html += `</div>
-        <div id="explanation-${q._id}" class="explanation hidden">
-            <strong>Explanation:</strong> ${q.toppers_explanation_marathi || 'No explanation available.'}
+    for (let oIdx = 0; oIdx < maxLen; oIdx++) {
+        const isCorrect = oIdx === correctOptIndex;
+        const opt = options[oIdx] ? options[oIdx] : '';
+        const optEng = optionsEng[oIdx] ? optionsEng[oIdx] : '';
+        
+        let optHtml = opt;
+        if (opt && optEng) optHtml += `<br><small style="color: var(--text-secondary);">${optEng}</small>`;
+        else if (optEng) optHtml += optEng;
+        
+        const answered = userAnswers[q._id];
+        let extraClass = '';
+        let onClickHtml = `onclick="selectOption(this, ${isCorrect}, '${q._id}', 'quiz', ${index}, ${oIdx})"`;
+        if (answered) {
+            onClickHtml = ''; // disable click
+            if (isCorrect) {
+                extraClass = 'correct';
+            } else if (answered.selected === oIdx) {
+                extraClass = 'wrong';
+            }
+        }
+        
+        html += `<div class="option ${extraClass}" ${onClickHtml}>${optHtml}</div>`;
+    }
+    html += `</div>`;
+    
+    // Construct Options Explanation HTML if available
+    let optsExplHtml = '';
+    if (q.options_explanation && q.options_explanation.length > 0) {
+        optsExplHtml = `<div style="margin-top: 15px; padding-top: 15px; border-top: 1px dashed var(--border-color);">
+            <strong>Options Breakdown:</strong>
+            <ul style="margin-top: 10px; padding-left: 20px; font-size: 0.9rem; color: var(--text-secondary);">
+                ${q.options_explanation.map(exp => `<li style="margin-bottom: 8px;">${exp.replace(/\n/g, '<br>')}</li>`).join('')}
+            </ul>
+        </div>`;
+    }
+
+    html += `
+        <div id="explanation-quiz-${q._id}" class="explanation ${userAnswers[q._id] ? '' : 'hidden'}">
+            <strong>Explanation:</strong> ${q.toppers_explanation_marathi ? q.toppers_explanation_marathi.replace(/\n/g, '<br>') : 'No explanation available.'}
+            ${optsExplHtml}
         </div>
     `;
 
@@ -390,37 +842,126 @@ function renderFullPaper(questions = currentQuestions) {
         qDiv.style.borderRadius = 'var(--radius-lg)';
         qDiv.id = `full-q-${idx}`;
 
-        let html = `<h4>Q${idx + 1}. ${q.text || ''}</h4>`;
+        let html = `
+            <div style="font-size: 0.85rem; color: var(--text-secondary); text-align: right; margin-bottom: 10px; border-bottom: 1px solid var(--border-color); padding-bottom: 5px;">
+                ${q.official_exam_name || ''} ${q.exam_date ? `(${q.exam_date})` : ''}
+            </div>
+        `;
+        // Handle Passages
+        if (q.passage_text && q.passage_text !== "null") {
+            html += `<div style="margin-bottom: 20px; padding: 15px; background: var(--hover-color); border-radius: 8px; border-left: 4px solid var(--primary-color); font-size: 0.95rem; line-height: 1.6;"><strong>Passage:</strong><br><br>${q.passage_text.replace(/\n/g, '<br>')}</div>`;
+        } else if (q.passage_marathi && q.passage_marathi !== "null") {
+            html += `<div style="margin-bottom: 20px; padding: 15px; background: var(--hover-color); border-radius: 8px; border-left: 4px solid var(--primary-color); font-size: 0.95rem; line-height: 1.6;"><strong>Passage:</strong><br><br>${q.passage_marathi.replace(/\n/g, '<br>')}</div>`;
+        }
+        
+        if (q.passage_english && q.passage_english !== "null") {
+            html += `<div style="margin-bottom: 20px; padding: 15px; background: var(--hover-color); border-radius: 8px; border-left: 4px solid var(--primary-color); font-size: 0.95rem; line-height: 1.6;"><strong>Passage (English):</strong><br><br>${q.passage_english.replace(/\n/g, '<br>')}</div>`;
+        }
+        
+        if (q.has_diagram_or_passage && (!q.passage_marathi || q.passage_marathi === "null") && (!q.passage_english || q.passage_english === "null") && (!q.passage_text || q.passage_text === "null")) {
+            html += `<div style="margin-bottom: 20px; padding: 15px; background: var(--hover-color); border-radius: 8px; border-left: 4px solid #f59e0b; font-size: 0.95rem;">
+                <strong>Note:</strong> This question contains a diagram. Please click "View Original Image" below to see it.
+                ${q.diagram_description ? `<br><br><strong>Diagram Description:</strong> ${q.diagram_description}` : ''}
+            </div>`;
+        }
+
+        html += `<h4>${q.qnum || idx + 1}. ${q.text ? q.text.replace(/\n/g, '<br>') : ''}</h4>
+                 ${q.text_eng ? `<p style="color: var(--text-secondary); margin-bottom: 20px;">${q.text_eng.replace(/\n/g, '<br>')}</p>` : ''}`;
+        if (!q.text && !q.text_eng) html += `<p>No text available</p>`;
+        
         if (q.original_image_url) {
-            html += `<img src="/api/image/${q.original_image_url}" style="max-width:100%; margin-bottom:10px; border-radius:8px; cursor:pointer;" onclick="openImageModal('/api/image/${q.original_image_url}')">`;
+            const fileIdStr = typeof q.original_image_url === 'object' ? encodeURIComponent(JSON.stringify(q.original_image_url)) : q.original_image_url;
+            html += `<button class="btn btn-secondary" style="margin-bottom: 15px;" onclick="openImageModal('${fileIdStr}')">👁 View Original Image</button>`;
         }
         
         html += `<div class="options">`;
         const options = q.options && q.options.length > 0 ? q.options : [];
+        const optionsEng = q.options_eng && q.options_eng.length > 0 ? q.options_eng : [];
+        const maxLen = Math.max(options.length, optionsEng.length);
         const correctOptIndex = parseInt(q.correct_answer_option || q.final_answer_key || q.answer_key) - 1;
 
-        options.forEach((opt, oIdx) => {
+        for (let oIdx = 0; oIdx < maxLen; oIdx++) {
             const isCorrect = oIdx === correctOptIndex;
-            html += `<div class="option" onclick="selectOption(this, ${isCorrect}, '${q._id}', 'full', ${idx})">${opt}</div>`;
-        });
-        html += `</div>
-            <div id="explanation-full-${q._id}" class="explanation hidden">
-                <strong>Explanation:</strong> ${q.toppers_explanation_marathi || 'No explanation available.'}
+            const opt = options[oIdx] ? options[oIdx] : '';
+            const optEng = optionsEng[oIdx] ? optionsEng[oIdx] : '';
+            
+            let optHtml = opt;
+            if (opt && optEng) optHtml += `<br><small style="color: var(--text-secondary);">${optEng}</small>`;
+            else if (optEng) optHtml += optEng;
+            
+            // Check if user already answered this
+            const answered = userAnswers[q._id];
+            let extraClass = '';
+            let onClickHtml = `onclick="selectOption(this, ${isCorrect}, '${q._id}', 'full', ${idx}, ${oIdx})"`;
+            if (answered) {
+                onClickHtml = ''; // disable click
+                if (isCorrect) {
+                    extraClass = 'correct';
+                } else if (answered.selected === oIdx) {
+                    extraClass = 'wrong';
+                }
+            }
+
+            html += `<div class="option ${extraClass}" ${onClickHtml}>${optHtml}</div>`;
+        }
+        
+        html += `</div>`;
+        
+        // Construct Options Explanation HTML if available
+        let optsExplHtml = '';
+        if (q.options_explanation && q.options_explanation.length > 0) {
+            optsExplHtml = `<div style="margin-top: 15px; padding-top: 15px; border-top: 1px dashed var(--border-color);">
+                <strong>Options Breakdown:</strong>
+                <ul style="margin-top: 10px; padding-left: 20px; font-size: 0.9rem; color: var(--text-secondary);">
+                    ${q.options_explanation.map(exp => `<li style="margin-bottom: 8px;">${exp.replace(/\n/g, '<br>')}</li>`).join('')}
+                </ul>
+            </div>`;
+        }
+
+        const showExpl = userAnswers[q._id] ? '' : 'hidden';
+        html += `
+            <div id="explanation-full-${q._id}" class="explanation ${showExpl}">
+                <strong>Explanation:</strong> ${q.toppers_explanation_marathi ? q.toppers_explanation_marathi.replace(/\n/g, '<br>') : 'No explanation available.'}
+                ${optsExplHtml}
             </div>
         `;
         qDiv.innerHTML = html;
         list.appendChild(qDiv);
-
-        // Build jump grid btn
-        const btn = document.createElement('button');
-        btn.className = 'grid-btn';
-        btn.id = `jump-btn-${idx}`;
-        btn.innerText = idx + 1;
-        btn.onclick = () => {
-            document.getElementById(`full-q-${idx}`).scrollIntoView({ behavior: 'smooth' });
-        };
-        jumpGrid.appendChild(btn);
     });
+
+    let gridHtml = `
+        <div style="display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px;">
+    `;
+    
+    questions.forEach((q, idx) => {
+        let btnColor = '';
+        if (userAnswers[q._id]) {
+            btnColor = userAnswers[q._id].isCorrect ? 'background: #10b981; color: white; border-color: transparent;' : 'background: #ef4444; color: white; border-color: transparent;';
+        }
+        gridHtml += `<button id="grid-btn-${idx}" class="btn btn-outline grid-btn" style="${btnColor}" onclick="document.getElementById('full-q-${idx}').scrollIntoView({behavior: 'smooth', block: 'start'})">${q.qnum || idx + 1}</button>`;
+    });
+    
+    gridHtml += `</div>`;
+    jumpGrid.innerHTML = gridHtml;
+    
+    updateFloatingStats(questions);
+}
+
+function updateFloatingStats(questions) {
+    let totalAttempted = 0;
+    let totalCorrect = 0;
+    
+    questions.forEach(q => {
+        if (userAnswers[q._id]) {
+            totalAttempted++;
+            if (userAnswers[q._id].isCorrect) totalCorrect++;
+        }
+    });
+    
+    const statAttempted = document.getElementById('stat-attempted');
+    const statCorrect = document.getElementById('stat-correct');
+    if (statAttempted) statAttempted.innerText = totalAttempted;
+    if (statCorrect) statCorrect.innerText = totalCorrect;
 }
 
 function prevQuestion() {
@@ -438,7 +979,7 @@ function nextQuestion() {
 }
 
 // Quiz Option Selection Logic (Updated for real data)
-async function selectOption(el, isCorrect, questionId, mode, index = 0) {
+async function selectOption(el, isCorrect, questionId, mode, index = 0, optIndex = 0) {
     const parent = el.parentElement;
     if (parent.classList.contains('answered')) return;
     
@@ -456,42 +997,83 @@ async function selectOption(el, isCorrect, questionId, mode, index = 0) {
             parent.children[correctOptIndex].classList.add('correct');
         }
     }
+    
+    Array.from(parent.children).forEach(optDiv => {
+        optDiv.onclick = null; // Disable clicks after answering
+    });
+
+    // Save to local cache
+    const sectionName = currentQuestions[mode === 'full' ? index : currentQIndex].year_exam;
+    userAnswers[questionId] = { selected: optIndex, isCorrect: isCorrect, section: sectionName };
+    localStorage.setItem('mpsc_user_answers', JSON.stringify(userAnswers));
 
     // Show explanation
-    const explId = mode === 'full' ? `explanation-full-${questionId}` : `explanation-${questionId}`;
+    const explId = mode === 'full' ? `explanation-full-${questionId}` : `explanation-quiz-${questionId}`;
     const explanation = document.getElementById(explId);
     if(explanation) explanation.classList.remove('hidden');
-
-    // Update Jump Grid if in full mode
-    if (mode === 'full') {
-        const jumpBtn = document.getElementById(`jump-btn-${index}`);
-        if(jumpBtn) jumpBtn.classList.add('answered');
-    }
 
     // Fire & Forget Progress Save API
     fetch('/api/progress/save', {
         method: 'POST',
         headers: { 
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${token}` 
-        },
+            'Content-Type': 'application/json'},
         body: JSON.stringify({
-            questionId,
-            isCorrect,
-            section: currentQuestions[0].subject // Or passing dynamically
+            questionId: questionId,
+            isCorrect: isCorrect,
+            section: sectionName,
+            selectedOption: optIndex
         })
-    }).catch(console.error);
+    }).catch(err => console.error("Progress sync failed"));
+
+    // Update Jump Grid if in full mode
+    if (mode === 'full') {
+        const gridBtn = document.getElementById(`grid-btn-${index}`);
+        if(gridBtn) {
+            gridBtn.classList.remove('btn-outline');
+            gridBtn.style.color = '#fff';
+            gridBtn.style.borderColor = 'transparent';
+            if (isCorrect) {
+                gridBtn.style.background = '#10b981'; // green
+            } else {
+                gridBtn.style.background = '#ef4444'; // red
+            }
+        }
+        // Update Stats UI
+        updateFloatingStats(currentQuestions);
+    }
+
 }
 
 // ====== PAYMENT & RAZORPAY ======
+async function startFreeTrial() {
+    if (!confirm("Are you sure you want to start your 1-Day Free Trial now?")) return;
+    
+    try {
+        const res = await fetch('/api/payment/free-trial', {
+            method: 'POST',
+            headers: { 
+                'Content-Type': 'application/json'}
+        });
+        const data = await res.json();
+        
+        if (data.success) {
+            localStorage.setItem('currentUser', JSON.stringify(data.user));
+            alert("1-Day Free Trial activated successfully! Enjoy premium access.");
+            window.location.reload();
+        } else {
+            alert(data.message || "Failed to activate free trial.");
+        }
+    } catch (err) {
+        alert("Network error while activating free trial.");
+    }
+}
+
 async function initiatePayment(planId) {
     try {
         const res = await fetch('/api/payment/create-order', {
             method: 'POST',
             headers: { 
-                'Content-Type': 'application/json',
-                'Authorization': `Bearer ${token}` 
-            },
+                'Content-Type': 'application/json'},
             body: JSON.stringify({ planId })
         });
         const data = await res.json();
@@ -509,9 +1091,7 @@ async function initiatePayment(planId) {
                         const verifyRes = await fetch('/api/payment/verify-payment', {
                             method: 'POST',
                             headers: { 
-                                'Content-Type': 'application/json',
-                                'Authorization': `Bearer ${token}` 
-                            },
+                                'Content-Type': 'application/json'},
                             body: JSON.stringify({
                                 razorpay_payment_id: response.razorpay_payment_id,
                                 razorpay_order_id: response.razorpay_order_id,
@@ -521,6 +1101,9 @@ async function initiatePayment(planId) {
                         });
                         const verifyData = await verifyRes.json();
                         if (verifyData.success) {
+                            if (verifyData.user) {
+                                localStorage.setItem('currentUser', JSON.stringify(verifyData.user));
+                            }
                             alert("Payment Successful! Refreshing your account...");
                             window.location.reload();
                         } else {
@@ -555,46 +1138,172 @@ const closeBtn = document.querySelector('.close-modal');
 let zoomLevel = 1;
 
 window.openImageModal = function(src) {
+    showGlobalLoader("Loading Image...");
     modal.style.display = 'flex';
     void modal.offsetWidth; 
     modal.classList.add('show');
+    
+    // Hide image until loaded
+    modalImg.style.visibility = 'hidden';
+    modalImg.onload = function() {
+        modalImg.style.visibility = 'visible';
+        hideGlobalLoader();
+    };
+    modalImg.onerror = function() {
+        hideGlobalLoader();
+        alert("Failed to load image.");
+    };
+    
+    // If src doesn't start with /api/image/, it's likely a raw file ID
+    if (!src.startsWith('/api/image/')) {
+        src = '/api/image/' + src;
+    }
     modalImg.src = src;
     
     zoomLevel = 1;
-    modalImg.style.transform = `scale(${zoomLevel})`;
+    translateX = 0;
+    translateY = 0;
+    modalImg.style.transform = `translate(0px, 0px) scale(${zoomLevel})`;
     modalImg.style.cursor = 'zoom-in';
+    modalImg.style.transformOrigin = `center center`;
+    
+    // Reset width changes from previous bug
+    modalImg.style.width = '';
+    modalImg.style.height = '';
+    modalImg.style.maxWidth = '';
 }
 
-function closeModal() {
+window.closeImageModal = function() {
     modal.classList.remove('show');
     setTimeout(() => {
         modal.style.display = "none";
     }, 300);
 }
 
-closeBtn.onclick = closeModal;
+closeBtn.onclick = closeImageModal;
 
 modal.onclick = function(e) {
-    if (e.target === modal) {
-        closeModal();
+    if (e.target === modal || e.target.classList.contains('modal-content-wrapper')) {
+        closeImageModal();
     }
 }
 
+// Drag state for panning
+let isDragging = false;
+let startX, startY, translateX = 0, translateY = 0;
+
+// Click to zoom (like before, but more zoom)
 modalImg.addEventListener('click', (e) => {
     e.stopPropagation();
-    zoomLevel = zoomLevel === 1 ? 2 : 1;
-    modalImg.style.transform = `scale(${zoomLevel})`;
-    modalImg.style.cursor = zoomLevel === 1 ? 'zoom-in' : 'zoom-out';
-    
-    if(zoomLevel === 2) {
+    if (zoomLevel === 1) {
+        zoomLevel = 3; // Zoom in a lot
         const rect = modalImg.getBoundingClientRect();
         const x = ((e.clientX - rect.left) / rect.width) * 100;
         const y = ((e.clientY - rect.top) / rect.height) * 100;
         modalImg.style.transformOrigin = `${x}% ${y}%`;
     } else {
+        zoomLevel = 1;
+        translateX = 0;
+        translateY = 0;
         modalImg.style.transformOrigin = `center center`;
     }
+    modalImg.style.transform = `translate(${translateX}px, ${translateY}px) scale(${zoomLevel})`;
+    modalImg.style.cursor = zoomLevel === 1 ? 'zoom-in' : 'grab';
 });
+
+// Wheel zoom
+modalImg.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    if (e.deltaY < 0) {
+        zoomLevel += 0.25;
+    } else {
+        zoomLevel -= 0.25;
+    }
+    zoomLevel = Math.min(Math.max(1, zoomLevel), 5); // limit between 1x and 5x
+    if (zoomLevel === 1) {
+        translateX = 0;
+        translateY = 0;
+        modalImg.style.transformOrigin = 'center center';
+    }
+    modalImg.style.transform = `translate(${translateX}px, ${translateY}px) scale(${zoomLevel})`;
+});
+
+// Panning
+modalImg.addEventListener('mousedown', (e) => {
+    if (zoomLevel > 1) {
+        isDragging = true;
+        startX = e.clientX - translateX;
+        startY = e.clientY - translateY;
+        modalImg.style.cursor = 'grabbing';
+    }
+});
+window.addEventListener('mousemove', (e) => {
+    if (isDragging) {
+        translateX = e.clientX - startX;
+        translateY = e.clientY - startY;
+        modalImg.style.transform = `translate(${translateX}px, ${translateY}px) scale(${zoomLevel})`;
+    }
+});
+window.addEventListener('mouseup', () => {
+    isDragging = false;
+    if (zoomLevel > 1) modalImg.style.cursor = 'grab';
+});
+
+// Mobile Pinch and Pan
+let initialDistance = null;
+let initialZoom = 1;
+
+modalImg.addEventListener('touchstart', (e) => {
+    if (e.touches.length === 2) {
+        e.preventDefault();
+        initialDistance = Math.hypot(e.touches[1].clientX - e.touches[0].clientX, e.touches[1].clientY - e.touches[0].clientY);
+        initialZoom = zoomLevel;
+    } else if (e.touches.length === 1 && zoomLevel > 1) {
+        isDragging = true;
+        startX = e.touches[0].clientX - translateX;
+        startY = e.touches[0].clientY - translateY;
+    }
+}, {passive: false});
+
+modalImg.addEventListener('touchmove', (e) => {
+    if (e.touches.length === 2 && initialDistance !== null) {
+        e.preventDefault();
+        const currentDistance = Math.hypot(e.touches[1].clientX - e.touches[0].clientX, e.touches[1].clientY - e.touches[0].clientY);
+        zoomLevel = initialZoom * (currentDistance / initialDistance);
+        zoomLevel = Math.min(Math.max(1, zoomLevel), 5);
+        modalImg.style.transform = `translate(${translateX}px, ${translateY}px) scale(${zoomLevel})`;
+    } else if (e.touches.length === 1 && isDragging) {
+        e.preventDefault();
+        translateX = e.touches[0].clientX - startX;
+        translateY = e.touches[0].clientY - startY;
+        modalImg.style.transform = `translate(${translateX}px, ${translateY}px) scale(${zoomLevel})`;
+    }
+}, {passive: false});
+
+modalImg.addEventListener('touchend', (e) => {
+    if (e.touches.length < 2) initialDistance = null;
+    if (e.touches.length === 0) isDragging = false;
+});
+
+window.zoomImage = function(amount) {
+    zoomLevel += amount;
+    zoomLevel = Math.min(Math.max(1, zoomLevel), 5);
+    if (zoomLevel === 1) {
+        translateX = 0;
+        translateY = 0;
+        modalImg.style.transformOrigin = 'center center';
+    }
+    modalImg.style.transform = `translate(${translateX}px, ${translateY}px) scale(${zoomLevel})`;
+    modalImg.style.cursor = zoomLevel === 1 ? 'zoom-in' : 'grab';
+}
+
+window.panImage = function(dx, dy) {
+    if (zoomLevel > 1) {
+        translateX += dx;
+        translateY += dy;
+        modalImg.style.transform = `translate(${translateX}px, ${translateY}px) scale(${zoomLevel})`;
+    }
+}
 
 
 // ====== ULTRA-STRICT SECURITY LOGIC ======
@@ -616,27 +1325,140 @@ document.addEventListener('keydown', function(event) {
     }
 });
 
-function detectDevTools() {
-    setInterval(function() {
-        let startTime = performance.now();
-        debugger; 
-        let endTime = performance.now();
-        if (endTime - startTime > 100) {
-            triggerSecurityViolation();
-        }
-    }, 1000);
-}
-
-function triggerSecurityViolation() {
-    document.body.innerHTML = `
-        <div style="height: 100vh; display: flex; justify-content: center; align-items: center; background: #0f172a; color: #ef4444; font-family: sans-serif; flex-direction: column;">
-            <h1 style="font-size: 2.5rem; margin-bottom: 20px;">SECURITY VIOLATION</h1>
-            <p>Developer Tools access is strictly prohibited on this platform.</p>
-        </div>
-    `;
-    while(true) {
-        console.error("Security Violation. Access Denied.");
-    }
+function detectDevTools() { /* Removed */ }
+function triggerSecurityViolation() { /* Removed */ }
 }
 
 detectDevTools();
+
+
+// --- SECURITY OVERHAUL ADDITIONS ---
+
+document.addEventListener('DOMContentLoaded', () => {
+    // 1. Email Verification Form
+    const verifyForm = document.getElementById('verify-form');
+    if (verifyForm) {
+        verifyForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const email = document.getElementById('verify-email').value;
+            const otp = document.getElementById('verify-otp').value;
+            
+            showGlobalLoader("Verifying OTP...");
+            try {
+                const res = await fetch('/api/auth/verify-email', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ email, otp })
+                });
+                const data = await res.json();
+                hideGlobalLoader();
+                
+                if (data.success) {
+                    toggleAuth('login');
+                    document.getElementById('auth-message').innerHTML = '<span style="color:var(--success);">Verified! You can now log in.</span>';
+                } else {
+                    document.getElementById('auth-message').innerHTML = `<span style="color:var(--error);">${data.message}</span>`;
+                }
+            } catch(e) {
+                hideGlobalLoader();
+                document.getElementById('auth-message').innerHTML = '<span style="color:var(--error);">Error verifying.</span>';
+            }
+        });
+    }
+});
+
+// Telegram Verification Initiation
+async function initiateTelegramVerification() {
+    showGlobalLoader('Generating secure link...');
+    try {
+        const res = await fetch('/api/auth/telegram/link', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'include'
+        });
+        const data = await res.json();
+        hideGlobalLoader();
+        if (data.success) {
+            document.getElementById('telegram-link-btn').href = data.link;
+            document.getElementById('telegram-modal').style.display = 'flex';
+        } else {
+            alert(data.message || 'Failed to generate link. Try again.');
+        }
+    } catch(e) {
+        hideGlobalLoader();
+        alert('Server error.');
+    }
+}
+
+// 2. Fetch Answer Reveal (Overrides checkAnswer in script.js)
+window.checkAnswer = async function(btn, questionId, selectedIdx, correctIdx, qObj) {
+    if (btn.parentElement.classList.contains('answered')) return; // Already answered
+    
+    showGlobalLoader("Verifying...");
+    // Fetch Answer from gated endpoint
+    try {
+        const res = await fetch(`/api/questions/${questionId}/reveal`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'include'
+        });
+        const data = await res.json();
+        hideGlobalLoader();
+        
+        if (!data.success) {
+            alert('Failed to reveal answer. ' + (data.message || ''));
+            return;
+        }
+        
+        const qData = data.data; // { correct_answer_option, final_answer_key, toppers_explanation_marathi, options_explanation }
+        const actualCorrectIdx = (qData.final_answer_key || qData.correct_answer_option) - 1;
+        
+        const parent = btn.parentElement;
+        parent.classList.add('answered');
+        const buttons = parent.querySelectorAll('.option-btn');
+        
+        // Highlight correct and wrong
+        buttons.forEach((b, i) => {
+            b.classList.remove('selected', 'correct', 'wrong');
+            if (i === actualCorrectIdx) {
+                b.classList.add('correct');
+            } else if (i === selectedIdx && selectedIdx !== actualCorrectIdx) {
+                b.classList.add('wrong');
+            }
+            b.style.pointerEvents = 'none';
+        });
+        
+        // Render Explanation
+        const expDiv = parent.parentElement.querySelector('.explanation-div');
+        if (expDiv) {
+            let expHtml = '<h4>Explanation / स्पष्टीकरण</h4>';
+            if (qData.toppers_explanation_marathi && qData.toppers_explanation_marathi !== 'null') {
+                expHtml += `<p class="topper-exp">${qData.toppers_explanation_marathi.replace(/\n/g, '<br>')}</p>`;
+            }
+            if (qData.options_explanation && typeof qData.options_explanation === 'object') {
+                expHtml += '<ul style="margin-top: 10px; font-size: 0.95rem; color: var(--text-color);">';
+                for (const [key, val] of Object.entries(qData.options_explanation)) {
+                    if (val && val !== 'null') {
+                        expHtml += `<li style="margin-bottom: 5px;"><strong>${key}:</strong> ${val}</li>`;
+                    }
+                }
+                expHtml += '</ul>';
+            }
+            
+            if (expHtml === '<h4>Explanation / स्पष्टीकरण</h4>') {
+                expHtml += '<p>No explanation available for this question.</p>';
+            }
+            expDiv.innerHTML = expHtml;
+            expDiv.style.display = 'block';
+        }
+        
+        // Save Progress
+        const isCorrect = (selectedIdx === actualCorrectIdx);
+        saveProgress(qObj.year_exam, qObj.subject, questionId, isCorrect);
+        
+    } catch(e) {
+        hideGlobalLoader();
+        alert('Server error.');
+    }
+};
+
