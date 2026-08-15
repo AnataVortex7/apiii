@@ -84,11 +84,15 @@ async function fetchTelegramImageBase64(rawFileId) {
     if (!rawFileId) return null;
     
     let fileIdsObj = {};
-    try {
-        const decoded = decodeURIComponent(rawFileId);
-        fileIdsObj = JSON.parse(decoded);
-    } catch (e) {
-        fileIdsObj = { "0": rawFileId };
+    if (typeof rawFileId === 'object') {
+        fileIdsObj = rawFileId;
+    } else {
+        try {
+            const decoded = decodeURIComponent(rawFileId);
+            fileIdsObj = JSON.parse(decoded);
+        } catch (e) {
+            fileIdsObj = { "0": rawFileId };
+        }
     }
 
     const allFileIds = Object.values(fileIdsObj);
