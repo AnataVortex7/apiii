@@ -173,7 +173,8 @@
                         <span class="crumb active" id="crumb-subject">Subject</span>
                     </nav>
                 </div>
-                <div class="header-controls">
+                <div class="header-controls" style="display: flex; align-items: center;">
+                    <button id="btn-ai-fix-all" class="btn hidden" style="background-color: #8b5cf6; margin-right: 10px; padding: 5px 10px; font-size: 0.85rem;" onclick="fixAllQuestions()">🤖 Fix Complete Paper</button>
                     <div class="mode-toggle">
                         <button id="btn-quiz" class="btn active" onclick="switchMode('quiz')">Quiz</button>
                         <button id="btn-full" class="btn" onclick="switchMode('full')">Full Paper</button>

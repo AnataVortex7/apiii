@@ -609,6 +609,15 @@ async function openTest(yearExam, subject = null) {
             showSection('test-section');
             // Default to Full Paper Mode
             switchMode('full');
+
+            // Admin features
+            if (currentUser && currentUser.isAdmin) {
+                const btnFixAll = document.getElementById('btn-ai-fix-all');
+                if (btnFixAll) btnFixAll.classList.remove('hidden');
+            } else {
+                const btnFixAll = document.getElementById('btn-ai-fix-all');
+                if (btnFixAll) btnFixAll.classList.add('hidden');
+            }
         } else {
             if (data.message && data.message.includes('Subscription')) {
                 showSection('payment-section');
@@ -664,7 +673,11 @@ function renderQuizQuestion(index, questions = currentQuestions) {
 
     if (q.original_image_url) {
         const fileIdStr = typeof q.original_image_url === 'object' ? encodeURIComponent(JSON.stringify(q.original_image_url)) : q.original_image_url;
-        html += `<button class="btn btn-secondary" style="margin-bottom: 15px;" onclick="openImageModal('${fileIdStr}')">👁 View Original Image</button>`;
+        html += `<button class="btn btn-secondary" style="margin-bottom: 15px; margin-right: 10px;" onclick="openImageModal('${fileIdStr}')">👁 View Original Image</button>`;
+    }
+
+    if (currentUser && currentUser.isAdmin) {
+        html += `<button class="btn" id="btn-fix-${q._id}" style="margin-bottom: 15px; background: #8b5cf6; color: #fff;" onclick="fixQuestion('${q._id}')">🤖 AI Fix</button>`;
     }
 
     html += `<div class="options">`;
@@ -871,7 +884,11 @@ function renderFullPaper(questions = currentQuestions) {
         
         if (q.original_image_url) {
             const fileIdStr = typeof q.original_image_url === 'object' ? encodeURIComponent(JSON.stringify(q.original_image_url)) : q.original_image_url;
-            html += `<button class="btn btn-secondary" style="margin-bottom: 15px;" onclick="openImageModal('${fileIdStr}')">👁 View Original Image</button>`;
+            html += `<button class="btn btn-secondary" style="margin-bottom: 15px; margin-right: 10px;" onclick="openImageModal('${fileIdStr}')">👁 View Original Image</button>`;
+        }
+        
+        if (currentUser && currentUser.isAdmin) {
+            html += `<button class="btn" id="btn-fix-full-${q._id}" style="margin-bottom: 15px; background: #8b5cf6; color: #fff;" onclick="fixQuestion('${q._id}', 'full')">🤖 AI Fix</button>`;
         }
         
         html += `<div class="options">`;
@@ -1350,6 +1367,108 @@ window.panImage = function(dx, dy) {
         modalImg.style.transform = `translate(${translateX}px, ${translateY}px) scale(${zoomLevel})`;
     }
 }
+
+// ====== AI FIX QUESTION LOGIC (ADMIN) ======
+window.fixQuestion = async function(qId, mode = 'quiz') {
+    const btn = document.getElementById(mode === 'full' ? `btn-fix-full-${qId}` : `btn-fix-${qId}`);
+    if (!btn) return;
+
+    const originalText = btn.innerText;
+    btn.innerText = "⏳ Fixing...";
+    btn.disabled = true;
+
+    try {
+        const res = await fetch('/api/admin/fix-question', {
+            method: 'POST',
+            headers: { 
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${token}` 
+            },
+            body: JSON.stringify({ questionId: qId })
+        });
+        const data = await res.json();
+        
+        if (data.success) {
+            btn.innerText = "✅ Fixed!";
+            btn.style.background = "#10b981"; // green
+            
+            // Update local state
+            const qIndex = currentQuestions.findIndex(q => q._id === qId);
+            if (qIndex > -1) {
+                currentQuestions[qIndex] = data.question;
+            }
+
+            // Remove user answer cache for this question since it was fixed (to allow re-attempt)
+            if (userAnswers[qId]) {
+                delete userAnswers[qId];
+                localStorage.setItem('mpsc_user_answers', JSON.stringify(userAnswers));
+            }
+
+            // Small delay then re-render
+            setTimeout(() => {
+                if (mode === 'full') {
+                    renderFullPaper(currentQuestions);
+                } else {
+                    renderQuizQuestion(qIndex, currentQuestions);
+                }
+            }, 1000);
+            return true;
+        } else {
+            btn.innerText = "❌ Failed";
+            btn.style.background = "#ef4444";
+            console.error("AI Fix failed:", data.message);
+            return false;
+        }
+    } catch (err) {
+        btn.innerText = "❌ Error";
+        btn.style.background = "#ef4444";
+        console.error("Network error during AI Fix:", err);
+        return false;
+    }
+};
+
+window.fixAllQuestions = async function() {
+    if (!confirm("Are you sure you want to run AI Fix on ALL questions currently displayed? This will take some time.")) return;
+    
+    const btnAll = document.getElementById('btn-ai-fix-all');
+    if(btnAll) {
+        btnAll.disabled = true;
+    }
+    
+    // We only process the filtered questions currently displayed
+    let questionsToFix = currentQuestions;
+    if (activeSubject) questionsToFix = questionsToFix.filter(q => q.subject === activeSubject);
+    if (activeTopic) questionsToFix = questionsToFix.filter(q => q.topic === activeTopic);
+
+    let successCount = 0;
+    
+    for (let i = 0; i < questionsToFix.length; i++) {
+        const qId = questionsToFix[i]._id;
+        if(btnAll) btnAll.innerText = `⏳ Fixing ${i + 1}/${questionsToFix.length}...`;
+        
+        // Find which mode is active to update the correct button
+        const quizView = document.getElementById('quiz-view');
+        const mode = (quizView && quizView.style.display !== 'none') ? 'quiz' : 'full';
+        
+        const success = await fixQuestion(qId, mode);
+        if (success) successCount++;
+        
+        // Wait a little before next request to play nice
+        await new Promise(r => setTimeout(r, 1000));
+    }
+    
+    if(btnAll) {
+        btnAll.innerText = `✅ Fixed ${successCount}/${questionsToFix.length} Questions!`;
+        btnAll.style.background = "#10b981";
+        setTimeout(() => {
+            btnAll.disabled = false;
+            btnAll.innerText = "🤖 Fix Complete Paper";
+            btnAll.style.background = "#8b5cf6";
+        }, 3000);
+    }
+    
+    alert(`Finished! Successfully fixed ${successCount} out of ${questionsToFix.length} questions.`);
+};
 
 
 // ====== ULTRA-STRICT SECURITY LOGIC ======

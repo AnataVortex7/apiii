@@ -11,6 +11,7 @@ const Progress = require('../models/Progress');
 // Middleware & Services
 const { authMiddleware, requireSubscription } = require('../middleware/auth');
 const smtpService = require('../utils/smtpService');
+const { fixQuestionWithAI } = require('../utils/aiService');
 
 // Initialize Razorpay
 const razorpay = new Razorpay({
@@ -66,6 +67,84 @@ router.post('/admin/clear-cache', (req, res) => {
     lastCacheTime = 0;
     preloadHierarchy(); // Start preloading again in background
     res.json({ success: true });
+});
+
+// Admin: Fetch Telegram Image as Base64
+async function fetchTelegramImageBase64(rawFileId) {
+    if (!rawFileId) return null;
+    const tokensStr = process.env.TELEGRAM_BOT_TOKENS;
+    if (!tokensStr) return null;
+    const tokens = tokensStr.split(',').map(t => t.replace(/['"]/g, '').trim()).filter(Boolean);
+    
+    let fileIdsObj = {};
+    try {
+        const decoded = decodeURIComponent(rawFileId);
+        fileIdsObj = JSON.parse(decoded);
+    } catch (e) {
+        fileIdsObj = { "0": rawFileId };
+    }
+
+    const allFileIds = Object.values(fileIdsObj);
+    
+    for (const token of tokens) {
+        for (const fId of allFileIds) {
+            if (!fId) continue;
+            try {
+                const fileRes = await axios.get(`https://api.telegram.org/bot${token}/getFile?file_id=${fId}`);
+                if (!fileRes.data.ok) continue;
+
+                const filePath = fileRes.data.result.file_path;
+                const imgUrl = `https://api.telegram.org/file/bot${token}/${filePath}`;
+                
+                const imgRes = await axios.get(imgUrl, { responseType: 'arraybuffer' });
+                return Buffer.from(imgRes.data).toString('base64');
+            } catch (err) {
+                continue;
+            }
+        }
+    }
+    return null;
+}
+
+// Admin: Fix Question with AI
+router.post('/admin/fix-question', authMiddleware, async (req, res) => {
+    try {
+        const user = await User.findById(req.user.id);
+        if (!user || !user.isAdmin) {
+            return res.status(403).json({ success: false, message: 'Forbidden. Admin access required.' });
+        }
+
+        const { questionId } = req.body;
+        const question = await Question.findById(questionId);
+        if (!question) {
+            return res.status(404).json({ success: false, message: 'Question not found.' });
+        }
+
+        let imageBase64 = null;
+        if (question.original_image_url) {
+            imageBase64 = await fetchTelegramImageBase64(question.original_image_url);
+        }
+
+        const fixedData = await fixQuestionWithAI(question, imageBase64);
+
+        if (fixedData) {
+            // Apply fixes
+            if (fixedData.fixed_text) question.text = fixedData.fixed_text;
+            if (fixedData.fixed_options && fixedData.fixed_options.length === 4) question.options = fixedData.fixed_options;
+            if (fixedData.correct_answer_option) question.correct_answer_option = parseInt(fixedData.correct_answer_option);
+            if (fixedData.fixed_explanation) question.toppers_explanation_marathi = fixedData.fixed_explanation;
+            if (fixedData.fixed_options_explanation && fixedData.fixed_options_explanation.length > 0) question.options_explanation = fixedData.fixed_options_explanation;
+            
+            await question.save();
+            return res.json({ success: true, message: 'Question fixed and saved.', question });
+        } else {
+            return res.status(500).json({ success: false, message: 'AI returned empty result.' });
+        }
+
+    } catch (err) {
+        console.error("AI Fix Error:", err.message);
+        res.status(500).json({ success: false, message: err.message });
+    }
 });
 
 // 1. Fetch Hierarchy (For Dashboard Selection)

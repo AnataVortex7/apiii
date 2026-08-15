@@ -196,9 +196,14 @@ async function importJson() {
                 if (n === 'महाराष्ट्र दुय्यम सेवा अराजपत्रित, गट-ब पूर्व परीक्षा - २०१') n = 'महाराष्ट्र दुय्यम सेवा अराजपत्रित, गट-ब पूर्व परीक्षा - २०१८';
                 q.official_exam_name = n;
             }
+            let parsedQnum = q.qnum || q.q_num || 0;
+            if (typeof parsedQnum === 'string') {
+                const match = parsedQnum.match(/\d+/);
+                parsedQnum = match ? parseInt(match[0], 10) : 0;
+            }
             
             const qData = {
-                qnum: q.qnum || q.q_num,
+                qnum: parsedQnum,
                 text: q.text || q.original_marathi || 'N/A',
                 text_eng: q.text_eng || q.translated_english || '',
                 options: q.options || [],
