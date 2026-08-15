@@ -98,7 +98,7 @@ function updateModelState(key, model, status) {
 }
 
 async function fixQuestionWithAI(questionData, imageBase64, onChunk) {
-    const prompt = `You are an expert MPSC mentor and state topper. 
+const prompt = `You are an expert MPSC mentor and state topper. 
 Verify and correct this MPSC question data.
 If there is an image, refer to it to correct the text.
 CRITICAL INSTRUCTION: DO NOT blindly trust the 'Current Final Answer Key', 'Current Explanation' or 'Options'. 
@@ -106,6 +106,11 @@ Solve the question yourself independently first, regardless of the subject (Hist
 If the 'Current Final Answer Key' is incorrect, completely ignore it and provide the REAL correct answer option (1-4).
 If the explanation is wrong, rewrite it to be a VERY DEEP, EXHAUSTIVE, and COMPLETE explanation in Marathi (at least 200 words).
 If the options are wrong, fix them. If the correct answer is wrong, fix it.
+
+CRITICAL INSTRUCTION FOR INCORRECT QUESTIONS:
+If NO option is correct, OR if MULTIPLE options are correct (which means MPSC should cancel the question), set "correct_answer_option": "#". 
+In the "fixed_explanation", explicitly state "हा प्रश्न MPSC कडून रद्द करण्यात आला आहे कारण..." (This question is cancelled by MPSC because...) and clearly explain the ACTUAL correct answer or point out the multiple correct options.
+
 DO NOT provide any study advice. Provide factual, strictly accurate explanations.
 
 Current Data:
@@ -119,7 +124,7 @@ Output STRICTLY as a JSON object with NO markdown formatting:
 {
   "fixed_text": "Corrected question text in Marathi",
   "fixed_options": ["option 1", "option 2", "option 3", "option 4"],
-  "correct_answer_option": "Correct option integer (1-4)",
+  "correct_answer_option": "Correct option integer (1-4) or '#'",
   "fixed_explanation": "Deep Marathi explanation covering why the answer is correct and others are wrong",
   "fixed_options_explanation": ["explanation for option 1", "explanation for option 2", "explanation for option 3", "explanation for option 4"]
 }`;

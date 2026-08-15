@@ -700,12 +700,20 @@ function renderQuizQuestion(index, questions = currentQuestions) {
         let onClickHtml = `onclick="selectOption(this, '${q._id}', 'quiz', ${index}, ${oIdx})"`;
         if (answered) {
             onClickHtml = ''; // disable click
-            const correctOptIndex = parseInt(q.correct_answer_option || q.final_answer_key || q.answer_key) - 1;
-            const isActuallyCorrect = (oIdx === correctOptIndex);
-            if (isActuallyCorrect) {
-                extraClass = 'correct';
-            } else if (answered.selected === oIdx) {
-                extraClass = 'wrong';
+            const correctStr = String(q.correct_answer_option || q.final_answer_key || q.answer_key).trim();
+            if (correctStr === "#") {
+                if (answered.selected === oIdx) {
+                    extraClass = 'wrong';
+                    optHtml += ' <span style="font-weight:bold; color:#f59e0b;">(Cancelled by MPSC)</span>';
+                }
+            } else {
+                const correctOptIndex = parseInt(correctStr) - 1;
+                const isActuallyCorrect = (oIdx === correctOptIndex);
+                if (isActuallyCorrect) {
+                    extraClass = 'correct';
+                } else if (answered.selected === oIdx) {
+                    extraClass = 'wrong';
+                }
             }
         }
         
@@ -912,12 +920,20 @@ function renderFullPaper(questions = currentQuestions) {
             let onClickHtml = `onclick="selectOption(this, '${q._id}', 'full', ${idx}, ${oIdx})"`;
             if (answered) {
                 onClickHtml = ''; // disable click
-                const correctOptIndex = parseInt(q.correct_answer_option || q.final_answer_key || q.answer_key) - 1;
-                const isActuallyCorrect = (oIdx === correctOptIndex);
-                if (isActuallyCorrect) {
-                    extraClass = 'correct';
-                } else if (answered.selected === oIdx) {
-                    extraClass = 'wrong';
+                const correctStr = String(q.correct_answer_option || q.final_answer_key || q.answer_key).trim();
+                if (correctStr === "#") {
+                    if (answered.selected === oIdx) {
+                        extraClass = 'wrong';
+                        optHtml += ' <span style="font-weight:bold; color:#f59e0b;">(Cancelled by MPSC)</span>';
+                    }
+                } else {
+                    const correctOptIndex = parseInt(correctStr) - 1;
+                    const isActuallyCorrect = (oIdx === correctOptIndex);
+                    if (isActuallyCorrect) {
+                        extraClass = 'correct';
+                    } else if (answered.selected === oIdx) {
+                        extraClass = 'wrong';
+                    }
                 }
             }
 
@@ -955,7 +971,11 @@ function renderFullPaper(questions = currentQuestions) {
     questions.forEach((q, idx) => {
         let btnColor = '';
         if (userAnswers[q._id]) {
-            btnColor = userAnswers[q._id].isCorrect ? 'background: #10b981; color: white; border-color: transparent;' : 'background: #ef4444; color: white; border-color: transparent;';
+            if (userAnswers[q._id].isCancelled) {
+                btnColor = 'background: #f59e0b; color: white; border-color: transparent;'; // Orange
+            } else {
+                btnColor = userAnswers[q._id].isCorrect ? 'background: #10b981; color: white; border-color: transparent;' : 'background: #ef4444; color: white; border-color: transparent;';
+            }
         }
         gridHtml += `<button id="grid-btn-${idx}" class="btn btn-outline grid-btn" style="${btnColor}" onclick="document.getElementById('full-q-${idx}').scrollIntoView({behavior: 'smooth', block: 'start'})">${q.qnum || idx + 1}</button>`;
     });
@@ -1032,9 +1052,14 @@ async function selectOption(el, questionId, mode, index = 0, optIndex = 0) {
         }
 
         parent.classList.add('answered');
-        const { isCorrect, correctOptionIndex, explanation, optionsExplanation } = data;
+        const { isCorrect, isCancelled, correctOptionIndex, explanation, optionsExplanation } = data;
 
-        if (isCorrect) {
+        if (isCancelled) {
+            el.classList.add('wrong');
+            el.style.background = '#f59e0b'; // orange for cancelled
+            el.style.borderColor = '#f59e0b';
+            el.innerHTML += ' <span style="font-weight:bold; color:#fff;">(Cancelled by MPSC)</span>';
+        } else if (isCorrect) {
             el.classList.add('correct');
         } else {
             el.classList.add('wrong');
@@ -1048,7 +1073,7 @@ async function selectOption(el, questionId, mode, index = 0, optIndex = 0) {
         });
 
         // Save to local cache
-        userAnswers[questionId] = { selected: optIndex, isCorrect: isCorrect, section: sectionName };
+        userAnswers[questionId] = { selected: optIndex, isCorrect: isCorrect, isCancelled: isCancelled, section: sectionName };
         localStorage.setItem('mpsc_user_answers', JSON.stringify(userAnswers));
 
         // Update explanation HTML with backend data
@@ -1075,7 +1100,9 @@ async function selectOption(el, questionId, mode, index = 0, optIndex = 0) {
                 gridBtn.classList.remove('btn-outline');
                 gridBtn.style.color = '#fff';
                 gridBtn.style.borderColor = 'transparent';
-                if (isCorrect) {
+                if (isCancelled) {
+                    gridBtn.style.background = '#f59e0b'; // orange
+                } else if (isCorrect) {
                     gridBtn.style.background = '#10b981'; // green
                 } else {
                     gridBtn.style.background = '#ef4444'; // red

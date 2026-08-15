@@ -71,7 +71,13 @@ async function processJob(jobId) {
             // Update question in DB
             question.text = parsedContent.fixed_text || question.text;
             question.options = parsedContent.fixed_options || question.options;
-            question.correct_answer_option = parseInt(parsedContent.correct_answer_option) || question.correct_answer_option;
+            if (parsedContent.correct_answer_option) {
+                if (parsedContent.correct_answer_option === "#") {
+                    question.correct_answer_option = "#";
+                } else {
+                    question.correct_answer_option = parseInt(parsedContent.correct_answer_option);
+                }
+            }
             question.toppers_explanation_marathi = parsedContent.fixed_explanation || question.toppers_explanation_marathi;
             question.options_explanation = parsedContent.fixed_options_explanation || question.options_explanation;
             question.is_ai_fixed = true;

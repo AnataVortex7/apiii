@@ -144,7 +144,7 @@ async function fetchTelegramImageBase64(rawFileId) {
 }
 
 // Expose fetchImageForAI to global so jobManager can use it
-global.fetchImageForAI = fetchImageForAI;
+global.fetchImageForAI = fetchTelegramImageBase64;
 
 const { createJob, addClientToJob, retryQuestion } = require('../utils/jobManager');
 
@@ -233,7 +233,13 @@ router.post('/admin/fix-question', authMiddleware, async (req, res) => {
             // Apply fixes
             if (fixedData.fixed_text) question.text = fixedData.fixed_text;
             if (fixedData.fixed_options && fixedData.fixed_options.length === 4) question.options = fixedData.fixed_options;
-            if (fixedData.correct_answer_option) question.correct_answer_option = parseInt(fixedData.correct_answer_option);
+            if (fixedData.correct_answer_option) {
+                if (fixedData.correct_answer_option === "#") {
+                    question.correct_answer_option = "#";
+                } else {
+                    question.correct_answer_option = parseInt(fixedData.correct_answer_option);
+                }
+            }
             if (fixedData.fixed_explanation) question.toppers_explanation_marathi = fixedData.fixed_explanation;
             if (fixedData.fixed_options_explanation && fixedData.fixed_options_explanation.length > 0) question.options_explanation = fixedData.fixed_options_explanation;
             
@@ -591,8 +597,17 @@ router.post('/progress/save', authMiddleware, submitAnswerLimiter, async (req, r
             return res.status(404).json({ success: false, message: 'Question not found' });
         }
 
-        const correctOptIndex = parseInt(question.correct_answer_option || question.final_answer_key || question.answer_key) - 1;
-        const isCorrect = (selectedOption === correctOptIndex);
+        const correctStr = String(question.correct_answer_option || question.final_answer_key || question.answer_key).trim();
+        let isCancelled = false;
+        let isCorrect = false;
+        let correctOptIndex = -1;
+
+        if (correctStr === "#") {
+            isCancelled = true;
+        } else {
+            correctOptIndex = parseInt(correctStr) - 1;
+            isCorrect = (selectedOption === correctOptIndex);
+        }
         
         let progress = await Progress.findOne({ userId });
         if (!progress) {
@@ -622,11 +637,11 @@ router.post('/progress/save', authMiddleware, submitAnswerLimiter, async (req, r
 
         res.json({ 
             success: true, 
-            isCorrect,
+            isCorrect, 
+            isCancelled,
             correctOptionIndex: correctOptIndex,
             explanation: question.toppers_explanation_marathi,
-            optionsExplanation: question.options_explanation,
-            progress 
+            optionsExplanation: question.options_explanation
         });
     } catch (err) {
         console.error("Progress save error:", err);
