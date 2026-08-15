@@ -176,6 +176,13 @@ function logout() {
     currentUser = null;
     localStorage.removeItem('jwtToken');
     localStorage.removeItem('currentUser');
+    localStorage.removeItem('activeAiJobId');
+    if (window.activeAiEventSource) {
+        window.activeAiEventSource.close();
+        window.activeAiEventSource = null;
+    }
+    const panel = document.getElementById('ai-live-panel');
+    if (panel) panel.style.display = 'none';
     showSection('auth-section');
 }
 
@@ -1478,14 +1485,22 @@ window.connectAiLiveStream = function(jobId) {
     
     const panel = document.getElementById('ai-live-panel');
     const content = document.getElementById('ai-live-content');
-    if (panel) panel.classList.remove('hidden');
+    if (panel) panel.style.display = 'flex';
     
-    const es = new EventSource(`/api/admin/fix-stream/${jobId}`);
+    if (window.activeAiEventSource) {
+        window.activeAiEventSource.close();
+    }
+    const es = new EventSource(`/api/admin/fix-stream/${jobId}?token=${token}`);
+    window.activeAiEventSource = es;
     
     es.onmessage = function(event) {
         const data = JSON.parse(event.data);
         
-        if (data.type === 'init') {
+        if (data.type === 'error') {
+            content.innerHTML += `<br/><span style="color: #ef4444;">[System] Error: ${data.message}</span>`;
+            es.close();
+            localStorage.removeItem('activeAiJobId');
+        } else if (data.type === 'init') {
             content.innerHTML += `<br/><span style="color: #64748b;">[Queue] Job attached. Processing...</span>`;
         } else if (data.type === 'chunk') {
             content.innerHTML += data.chunk;

@@ -173,10 +173,16 @@ router.post('/admin/fix-paper-bg', authMiddleware, async (req, res) => {
 });
 
 // Admin: Stream Job Status (SSE)
-router.get('/admin/fix-stream/:jobId', (req, res) => {
-    const { jobId } = req.params;
-    
-    res.setHeader('Content-Type', 'text/event-stream');
+router.get('/admin/fix-stream/:jobId', authMiddleware, async (req, res) => {
+    try {
+        const user = await User.findById(req.user.id);
+        if (!user || !user.isAdmin) {
+            return res.status(403).json({ success: false, message: 'Forbidden. Admin access required.' });
+        }
+        
+        const { jobId } = req.params;
+        
+        res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache');
     res.setHeader('Connection', 'keep-alive');
     res.setHeader('X-Accel-Buffering', 'no');
@@ -187,6 +193,9 @@ router.get('/admin/fix-stream/:jobId', (req, res) => {
     if (!added) {
         res.write(`data: ${JSON.stringify({ type: 'error', message: 'Job not found' })}\n\n`);
         res.end();
+    }
+    } catch (err) {
+        res.status(500).end();
     }
 });
 

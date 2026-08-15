@@ -54,9 +54,7 @@ async function getNextAvailableKeyAndModel() {
         throw new Error("No GEMINI_API_KEYS configured in database/env.");
     }
 
-    let bestKey = null;
-    let bestModel = null;
-    let minWaitTime = Infinity;
+    let availableKeys = [];
 
     for (let doc of dbKeys) {
         let waitTime = 0;
@@ -70,24 +68,32 @@ async function getNextAvailableKeyAndModel() {
             waitTime = Math.max(waitTime, rpmWait);
         }
 
-        if (waitTime === 0) {
-            return { key: doc.key, model: doc.model, waitTime: 0 };
-        }
-
-        if (waitTime < minWaitTime) {
-            minWaitTime = waitTime;
-            bestKey = doc.key;
-            bestModel = doc.model;
-        }
+        availableKeys.push({ key: doc.key, model: doc.model, waitTime, status: doc.status });
     }
 
-    return { key: bestKey, model: bestModel, waitTime: minWaitTime };
+    // Sort by waitTime ascending. If waitTime is same, prioritize 'Success' status
+    availableKeys.sort((a, b) => {
+        if (a.waitTime !== b.waitTime) {
+            return a.waitTime - b.waitTime;
+        }
+        if (a.status === 'Success' && b.status !== 'Success') return -1;
+        if (b.status === 'Success' && a.status !== 'Success') return 1;
+        return 0;
+    });
+
+    if (availableKeys.length > 0) {
+        const best = availableKeys[0];
+        return { key: best.key, model: best.model, waitTime: best.waitTime };
+    }
+
+    throw new Error("No keys available.");
 }
 
 async function updateModelState(key, model, status) {
     const doc = await AiKey.findOne({ key, model });
     if (doc) {
         doc.lastUsed = Date.now();
+        doc.status = status;
         if (status === "Exhausted") {
             doc.cooldownUntil = Date.now() + 60000;
         }
@@ -111,8 +117,8 @@ If NO option is exactly correct, OR if MULTIPLE options are correct (which means
 In the "fixed_explanation", explicitly state "हा प्रश्न MPSC कडून रद्द करण्यात आला आहे कारण..." (This question is cancelled by MPSC because...) and clearly explain the ACTUAL correct facts.
 
 CRITICAL INSTRUCTIONS FOR EXPLANATION QUALITY:
-1. OVERALL EXPLANATION: Write a VERY DEEP, EXHAUSTIVE, and COMPLETE explanation in Marathi (at least 150-200 words). Include extra background points, historical context, formulas, or related facts that an MPSC aspirant must know. Do not just state the answer.
-2. OPTIONS EXPLANATION: Do NOT just say "this is not it so it's wrong". Give a solid factual reason WHY the other options are wrong and what those numbers/facts actually refer to in reality. Provide detailed value for each option.
+1. OVERALL EXPLANATION: Write a VERY DEEP, EXHAUSTIVE, and COMPLETE explanation in Marathi (at least 200-300 words). Include extra background points, historical context, current statistics, formulas, or related facts that an MPSC aspirant must know. You MUST provide additional value beyond just stating the answer.
+2. OPTIONS EXPLANATION: NEVER say "this is not it so it's wrong". For EVERY incorrect option, you MUST give a solid factual explanation of what that option actually refers to in reality. For example, if the option is a year, explain what ACTUALLY happened in that year. If it's a person, explain who they are. Provide detailed factual value for each option.
 
 Current Data:
 - Question Text (Marathi): ${questionData.text}
