@@ -110,6 +110,10 @@ CRITICAL INSTRUCTION FOR INCORRECT/CANCELLED QUESTIONS:
 If NO option is exactly correct, OR if MULTIPLE options are correct (which means MPSC should cancel the question), set "correct_answer_option": "#". 
 In the "fixed_explanation", explicitly state "हा प्रश्न MPSC कडून रद्द करण्यात आला आहे कारण..." (This question is cancelled by MPSC because...) and clearly explain the ACTUAL correct facts.
 
+CRITICAL INSTRUCTIONS FOR EXPLANATION QUALITY:
+1. OVERALL EXPLANATION: Write a VERY DEEP, EXHAUSTIVE, and COMPLETE explanation in Marathi (at least 150-200 words). Include extra background points, historical context, formulas, or related facts that an MPSC aspirant must know. Do not just state the answer.
+2. OPTIONS EXPLANATION: Do NOT just say "this is not it so it's wrong". Give a solid factual reason WHY the other options are wrong and what those numbers/facts actually refer to in reality. Provide detailed value for each option.
+
 Current Data:
 - Question Text (Marathi): ${questionData.text}
 - Options: ${JSON.stringify(questionData.options)}
