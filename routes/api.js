@@ -130,8 +130,24 @@ router.post('/questions', authMiddleware, async (req, res) => {
         
         // --- Security & Free Bypass Check ---
         const user = await User.findById(req.user.id);
-        const freePaperName = "Maharashtra Subordinate Services Non-Gazetted, Group-b Preliminar 2020";
-        const isFree = (year_exam === freePaperName);
+        
+        // Dynamically get the first 2 tests from hierarchy
+        let freeTests = [];
+        if (cachedHierarchy && cachedHierarchy.length > 0) {
+            let exams = [...cachedHierarchy];
+            // Sort by year descending (same as frontend)
+            exams.sort((a, b) => {
+                const idA = a._id || '';
+                const idB = b._id || '';
+                const yearA = idA.match(/\d{4}/) ? parseInt(idA.match(/\d{4}/)[0]) : 0;
+                const yearB = idB.match(/\d{4}/) ? parseInt(idB.match(/\d{4}/)[0]) : 0;
+                if (yearA !== yearB) return yearB - yearA; 
+                return idA.localeCompare(idB);
+            });
+            freeTests = exams.slice(0, 2).map(e => e._id);
+        }
+
+        const isFree = freeTests.includes(year_exam) && user && user.hasUsedFreeTrial;
         
         if (!isFree) {
             if (!user || !user.isSubscribed || !user.subscriptionExpiry || new Date() > user.subscriptionExpiry) {
@@ -202,20 +218,15 @@ router.post('/payment/free-trial', authMiddleware, async (req, res) => {
             return res.status(400).json({ success: false, message: 'You have already claimed your free trial.' });
         }
 
-        // Set 24 hours expiry
-        const expiry = new Date();
-        expiry.setHours(expiry.getHours() + 24);
-
-        user.isSubscribed = true;
-        user.subscriptionPlan = 'free_trial';
-        user.subscriptionExpiry = expiry;
+        // Instead of subscribing them fully, just flag that they claimed the 2-free-test offer
+        user.subscriptionPlan = '2_free_tests';
         user.hasUsedFreeTrial = true;
 
         await user.save();
 
         res.json({
             success: true,
-            message: '1-Day Free Trial activated successfully!',
+            message: 'First 2 Tests unlocked successfully!',
             user: {
                 email: user.email,
                 isSubscribed: user.isSubscribed,

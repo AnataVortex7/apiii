@@ -433,7 +433,21 @@ function renderExamGrid() {
     if (!grid || !window.allExamsData) return;
     
     grid.innerHTML = '';
-    const freeExamName = "Maharashtra Subordinate Services Non-Gazetted, Group-b Preliminar 2020";
+    
+    // Identify the first 2 tests for the '2 Free Tests' offer
+    let freeTests = [];
+    if (window.allExamsData && window.allExamsData.length > 0) {
+        let examsForFree = [...window.allExamsData];
+        examsForFree.sort((a, b) => {
+            const idA = a._id || '';
+            const idB = b._id || '';
+            const yearA = idA.match(/\d{4}/) ? parseInt(idA.match(/\d{4}/)[0]) : 0;
+            const yearB = idB.match(/\d{4}/) ? parseInt(idB.match(/\d{4}/)[0]) : 0;
+            if (yearA !== yearB) return yearB - yearA; 
+            return idA.localeCompare(idB);
+        });
+        freeTests = examsForFree.slice(0, 2).map(e => e._id);
+    }
     
     // Process and sort exams
     let exams = [...window.allExamsData];
@@ -447,13 +461,6 @@ function renderExamGrid() {
         if (yearA !== yearB) return yearB - yearA; // Newest first
         return idA.localeCompare(idB);
     });
-    
-    // Pin the free exam to the top
-    const freeExamIndex = exams.findIndex(e => e._id === freeExamName);
-    if (freeExamIndex > -1) {
-        const freeExam = exams.splice(freeExamIndex, 1)[0];
-        exams.unshift(freeExam); // Add to beginning
-    }
     
     // Filter based on selected tab
     const filter = window.currentExamFilter || 'all';
@@ -475,7 +482,7 @@ function renderExamGrid() {
         const totalQuestions = yearGroup.exams.reduce((sum, exam) => sum + exam.count, 0);
         
         const stats = window.progressSectionWise[yearExam] || { solved: 0, correct: 0 };
-        const isFree = (yearExam && yearExam.toLowerCase().includes('preliminar 2020'));
+        const isFree = freeTests.includes(yearExam) && currentUser && currentUser.hasUsedFreeTrial;
         
         const card = document.createElement('div');
         card.className = 'exam-card';
@@ -1071,7 +1078,7 @@ async function selectOption(el, questionId, mode, index = 0, optIndex = 0) {
 
 // ====== PAYMENT & RAZORPAY ======
 async function startFreeTrial() {
-    if (!confirm("Are you sure you want to start your 1-Day Free Trial now?")) return;
+    if (!confirm("Are you sure you want to unlock your first 2 free tests now?")) return;
     
     try {
         const res = await fetch('/api/payment/free-trial', {
@@ -1085,7 +1092,10 @@ async function startFreeTrial() {
         
         if (data.success) {
             localStorage.setItem('currentUser', JSON.stringify(data.user));
-            alert("1-Day Free Trial activated successfully! Enjoy premium access.");
+            alert("First 2 tests unlocked successfully! Enjoy premium access to these tests.");
+            // Also explicitly update the global currentUser obj so UI updates immediately
+            if(currentUser) currentUser.hasUsedFreeTrial = true;
+            localStorage.setItem('currentUser', JSON.stringify(currentUser));
             window.location.reload();
         } else {
             alert(data.message || "Failed to activate free trial.");
