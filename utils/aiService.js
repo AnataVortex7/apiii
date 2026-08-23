@@ -103,7 +103,7 @@ async function updateModelState(key, model, status) {
 
 async function fixQuestionWithAI(questionData, imageBase64, onChunk) {
 const prompt = `You are an expert MPSC mentor and state topper. 
-Verify and correct this MPSC question data.
+Verify and correct this MPSC question data and add maximum point to cover that topic completely.
 If there is an image, refer to it to correct the text.
 
 CRITICAL INSTRUCTIONS ON FACT-CHECKING & CONFIRMATION BIAS:
@@ -115,15 +115,15 @@ CRITICAL INSTRUCTIONS ON FACT-CHECKING & CONFIRMATION BIAS:
 CRITICAL INSTRUCTIONS FOR QUESTION TEXT (fixed_text):
 1. DO NOT truncate, summarize, or omit ANY part of the original question text. Every single sentence, list item, or matching group MUST be preserved.
 2. For 'Match the Pairs' (जोड्या जुळवा) questions, you MUST explicitly include BOTH Group A (गट अ) and Group B (गट ब) exactly as they are. Never omit the matching targets.
-3. Your only job for 'fixed_text' is to fix spelling, punctuation, or grammatical errors. DO NOT remove content.
+3. Your  job is give most point of that question and complete baground. in detail 
 
 CRITICAL INSTRUCTION FOR INCORRECT/CANCELLED QUESTIONS:
 If NO option is exactly correct, OR if MULTIPLE options are correct (which means MPSC should cancel the question), set "correct_answer_option": "#". 
 In the "fixed_explanation", explicitly state "हा प्रश्न MPSC कडून रद्द करण्यात आला आहे कारण..." (This question is cancelled by MPSC because...) and clearly explain the ACTUAL correct facts.
 
 CRITICAL INSTRUCTIONS FOR EXPLANATION QUALITY:
-1. OVERALL EXPLANATION: Write a VERY DEEP, EXHAUSTIVE, and COMPLETE explanation in Marathi (at least 200-300 words). Include extra background points, historical context, current statistics, formulas, or related facts that an MPSC aspirant must know. You MUST provide additional value beyond just stating the answer.
-2. OPTIONS EXPLANATION: NEVER say "this is not it so it's wrong". For EVERY incorrect option, you MUST give a solid factual explanation of what that option actually refers to in reality. For example, if the option is a year, explain what ACTUALLY happened in that year. If it's a person, explain who they are. Provide detailed factual value for each option.
+1. OVERALL EXPLANATION: Write a VERY DEEP, EXHAUSTIVE, and COMPLETE explanation in Marathi . Include extra background points, historical context, current statistics, formulas, or related facts that an MPSC aspirant must know (tell all fackt in detail dont tell it is important and you must do). You MUST provide additional value beyond just stating the answer.
+2. OPTIONS EXPLANATION: NEVER say "this is not it so it's wrong". For EVERY incorrect option, you MUST give a solid factual explanation of what that option actually refers to in reality and tell any related incident importnat to student. For example, if the option is a year, explain what ACTUALLY happened in that year. If it's a person, explain who they are. Provide detailed factual value for each option.
 
 Current Data:
 - Question Text (Marathi): ${questionData.text}
@@ -138,7 +138,7 @@ Output STRICTLY as a JSON object with NO markdown formatting:
   "fixed_text": "Corrected question text in Marathi",
   "fixed_options": ["option 1", "option 2", "option 3", "option 4"],
   "correct_answer_option": "Correct option integer (1-4) or '#'",
-  "fixed_explanation": "Deep Marathi explanation covering why the answer is correct and others are wrong",
+  "fixed_explanation": "Deep Marathi explanation covering all point that important to exam and also importatn for deep study  and cover complete topic in explantion  so no need to study any thing except explantion",
   "fixed_options_explanation": ["explanation for option 1", "explanation for option 2", "explanation for option 3", "explanation for option 4"]
 }`;
 
