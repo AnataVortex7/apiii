@@ -1,17 +1,17 @@
-FROM node:20-alpine
+FROM python:3.11-slim
 
-# Create app directory
-WORKDIR /usr/src/app
+WORKDIR /app
+ENV PYTHONUNBUFFERED=1
 
-# Install app dependencies
-COPY package*.json ./
-RUN npm install --production
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends curl git procps \
+    && rm -rf /var/lib/apt/lists/*
 
-# Bundle app source
+COPY testing.txt .
+RUN pip install --no-cache-dir -r testing.txt
+
 COPY . .
 
-# Expose the port Koyeb expects (8000)
 EXPOSE 8000
 
-# Start the Node.js server
-CMD [ "npm", "start" ]
+CMD ["python3", "hub_agent.py", "--exec", "python3 test.py"]
