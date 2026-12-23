@@ -702,6 +702,8 @@ def run_telegram():
                     await _send_magic_link(msg)
                     await _send_keyboard(msg)
                 return
+            if len(token) <= 20:            # website registration link: the Node side answers it
+                return
             row = db_one("SELECT * FROM login_tokens WHERE token=? AND validated=0", (token,))
             if not row:
                 await msg.reply("❌ Invalid or already-used link. Request a new one from the browser.")

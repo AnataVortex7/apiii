@@ -300,6 +300,8 @@ def main_kb():
     rows.append([{'text': '📦 Storage (Backup Browser)', 'callback_data': 'sb'}])
     if re.match(r'^https://', os.environ.get('WEB_URL', '')):
         rows.append([{'text': '📊 सगळ्या Servers चे stats', 'url': os.environ['WEB_URL'].rstrip('/') + '/memory'}])
+    if os.environ.get('HUB_UPDATES') == 'forwarded':      # question-site admin menu (handled by Node)
+        rows.append([{'text': '🛡 MPSC Admin (users / stats / GitHub)', 'callback_data': 'main_menu'}])
     rows.append([{'text': '👥 Admins', 'callback_data': 'adm'}])
     rows.append([{'text': '💾 PC Backup command', 'callback_data': 'bk'}])
     rows.append([{'text': '➕ नवा PC install', 'callback_data': 'n'},
@@ -1557,6 +1559,8 @@ def bot_loop():
     BOT_ME.update(me)
     print(f"[hub] polling as @{me.get('username', '?')} (id {me.get('id', '?')})", flush=True)
     threading.Thread(target=startup_notice, daemon=True, name='startup_notice').start()
+    if os.environ.get('HUB_UPDATES') == 'forwarded':      # Node polls this bot and posts to /_tg/update
+        return
     while True:
         if not cleared:                                   # retry until the webhook is really gone
             cleared = bool(tg('deleteWebhook').get('ok'))
@@ -1974,6 +1978,14 @@ def pc_term_poll(pcid):
                 lines.append({'seq': seq_map[eid], 'text': entry['text']})
     return jsonify(ok=True, online=online, name=name, lines=lines)
 
+
+@app.route('/_tg/update', methods=['POST'])
+def forwarded_update():
+    want = hashlib.sha256(f'forward|{TG_TOKEN}'.encode()).hexdigest()
+    if not hmac.compare_digest(request.headers.get('X-Forward-Key', '').encode(), want.encode()):
+        return '', 404
+    _POOL.submit(_run_update, request.get_json(silent=True) or {})
+    return 'ok'
 
 # ───────────────────────── start background threads ─────────────────────────
 _started = False

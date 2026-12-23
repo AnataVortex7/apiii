@@ -15,6 +15,29 @@ const { createPollingLock } = require('./utils/pollingLock');
 const { createGithubPushFlow } = require('./utils/githubPushBot');
 
 let bot = null;
+
+// ONE bot: Node polls, everything that belongs to tgstorage (Worker Hub) is passed on to it.
+const NODE_CALLBACKS = /^(gh_|main_menu$|list_users_|user_profile_|lock_user_|unlock_user_|revoke_user_|make_admin_|remove_admin_|give_prem_|resync_bots$|stats$)/;
+const cleanId = v => String(v || '').replace(/['"\s]/g, '');
+// Only the admin reaches the Hub, so website users never see its password prompt
+function isHubUser(id) {
+    const admin = cleanId(process.env.ADMIN_TG_ID);
+    if (!admin) return true;
+    return [admin, ...cleanId(process.env.ADMIN_CHAT_ID).split(',')].includes(String(id));
+}
+async function forwardToHub(update) {
+    const token = cleanId(String(process.env.TELEGRAM_BOT_TOKENS || '').split(',')[0]);
+    const key = require('crypto').createHash('sha256').update(`forward|${token}`).digest('hex');
+    for (let i = 0; i < 20; i++) {   // tgstorage may still be starting
+        try {
+            await axios.post('http://127.0.0.1:8090/_tg/update', update, { headers: { 'X-Forward-Key': key }, timeout: 10000, proxy: false });
+            return;
+        } catch (e) {
+            if (i === 19) console.error(`[telegram] could not pass update to tgstorage: ${e.message}`);
+            else await sleep(3000);
+        }
+    }
+}
 // "🐙 GitHub Push" menu: token -> repo -> ZIP -> preview -> confirm -> one commit (utils/githubPushBot.js)
 const ghFlow = createGithubPushFlow({ getBot: () => bot });
 let botUsername = (process.env.TELEGRAM_BOT_USERNAME || '').replace(/^@/, '').trim() || null;
@@ -108,7 +131,7 @@ async function startAdminBot() {
 
     // Set Menu Commands
     bot.setMyCommands([
-        { command: 'start', description: 'Open Admin Menu' },
+        { command: 'start', description: 'Worker Hub / tgstorage Menu' },
         { command: 'menu', description: 'Open Admin Menu' }
     ]);
 
@@ -130,6 +153,7 @@ async function startAdminBot() {
         const adminId = rawAdminId.replace(/['"]/g, '').trim();
 
         if (!adminId || chatId.toString() !== adminId) {
+            if (isHubUser(chatId)) return forwardToHub({ message: msg });
             if (text.startsWith('/')) {
                 bot.sendMessage(chatId, `❌ Unauthorized.\nYour Telegram ID is: \`${chatId}\`\nAdd this to \`ADMIN_TG_ID\` in your .env file to use this bot.`, { parse_mode: 'Markdown' });
             }
@@ -140,6 +164,7 @@ async function startAdminBot() {
         if (await ghFlow.handleMessage(msg)) return;
 
         // Handle Awaiting State (e.g. asking for months)
+        if (text.startsWith('/')) delete adminState[chatId];
         if (adminState[chatId]) {
             const state = adminState[chatId];
             if (state.action === 'awaiting_months') {
@@ -192,14 +217,19 @@ async function startAdminBot() {
             }
         }
 
-        if (text.startsWith('/start') || text.startsWith('/menu')) {
-            sendMainMenu(chatId);
-        }
+        if (/^\/menu\b/.test(text)) return sendMainMenu(chatId);
+        return forwardToHub({ message: msg });   // /start, /log, /status, passwords ...
     });
 
     bot.on('callback_query', async (query) => {
         const chatId = query.message.chat.id;
         const data = query.data;
+        if (!NODE_CALLBACKS.test(data)) {
+            if (!isHubUser(chatId)) return;
+            delete adminState[chatId];
+            await ghFlow.handleMessage({ chat: { id: chatId }, text: '/hub' });   // drop a pending GitHub prompt
+            return forwardToHub({ callback_query: query });
+        }
         const rawAdminId = process.env.ADMIN_TG_ID || '';
         const adminId = rawAdminId.replace(/['"]/g, '').trim();
 
@@ -324,7 +354,8 @@ function sendMainMenu(chatId, messageId = null) {
                 [{ text: "👥 All Users List", callback_data: "list_users_1" }],
                 [{ text: "🔄 Cloud Resync (Mirroring)", callback_data: "resync_bots" }],
                 [ghFlow.menuButton],
-                [{ text: "📊 System Stats", callback_data: "stats" }]
+                [{ text: "📊 System Stats", callback_data: "stats" }],
+                [{ text: "🖥 Worker Hub / tgstorage", callback_data: "m" }]
             ]
         }
     };

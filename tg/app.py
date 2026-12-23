@@ -44,6 +44,25 @@ for _a, _b in (("BOT_TOKEN", "TELEGRAM_BOT_TOKEN"), ("MONGO_URI", "MONGODB_URI")
                ("API_ID", "TG_API_ID"), ("API_HASH", "TG_API_HASH")):
     _alias(_a, _b)
 
+# ONE bot: if the question site has its bot (TELEGRAM_BOT_TOKENS), tgstorage uses that same one.
+# Node does the getUpdates polling and forwards our updates to /_tg/update.
+_old_token = os.environ.get("BOT_TOKEN", "").strip()
+_api_token = os.environ.get("TELEGRAM_BOT_TOKENS", "").split(",")[0].strip().strip("'\"").strip()
+if _api_token:
+    import hashlib, json, urllib.request
+    # keys that were derived from the old token stay the same (PC agents keep working)
+    if _old_token and not os.environ.get("AGENT_MASTER") and os.environ.get("COLAB_SECRET"):
+        os.environ["AGENT_MASTER"] = hashlib.sha256(
+            f"agent|{os.environ['COLAB_SECRET']}|{_old_token}".encode()).hexdigest()
+    os.environ["BOT_TOKEN"] = os.environ["TELEGRAM_BOT_TOKEN"] = _api_token
+    os.environ["HUB_UPDATES"] = "forwarded"
+    try:                                  # bot name comes from Telegram itself, not from the BOT_NAME env
+        with urllib.request.urlopen(f"https://api.telegram.org/bot{_api_token}/getMe", timeout=15) as _r:
+            os.environ["BOT_NAME"] = json.load(_r)["result"]["username"]
+        print(f"[bot] one bot for everything: @{os.environ['BOT_NAME']}", flush=True)
+    except Exception as _e:
+        print(f"[bot] getMe failed ({type(_e).__name__}) - BOT_NAME env is used", flush=True)
+
 import mongocheck
 mongocheck.run()      # prints what is wrong with the MongoDB address (never the password) and repairs paste mistakes
 
@@ -81,7 +100,8 @@ os.environ.setdefault("DL_THREADS", "4")              # safe default multi-threa
 os.environ.setdefault("BW_LIMIT_GB", "100000")        # this server has no outbound limit
 if len(os.environ.get("BACKUP_TOKEN", "").strip()) < 24:
     import hashlib as _hb
-    _seed = "|".join(os.environ.get(k, "") for k in ("SECRET_KEY", "COLAB_SECRET", "ADMIN_PASSWORD", "BOT_TOKEN"))
+    _seed = "|".join(os.environ.get(k, "") for k in ("SECRET_KEY", "COLAB_SECRET", "ADMIN_PASSWORD"))
+    _seed += "|" + (_old_token or os.environ.get("BOT_TOKEN", ""))
     os.environ["BACKUP_TOKEN"] = _hb.sha256(("tgstorage-bk-" + _seed).encode()).hexdigest()[:48]
 
 _missing = [k for k in ("BOT_TOKEN", "API_ID", "API_HASH", "WEB_PASSWORD", "ADMIN_PASSWORD",
@@ -156,7 +176,7 @@ def load():
 
 
 # ── path router ──────────────────────────────────────────────────────────
-_HUB_EXACT = {"/health", "/api/sync", "/app", "/backup.ps1"}
+_HUB_EXACT = {"/health", "/api/sync", "/app", "/backup.ps1", "/_tg/update"}
 _HUB_PREFIX = ("/app/", "/i/", "/f/", "/b/", "/api/reelguard/")
 
 
