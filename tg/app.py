@@ -44,6 +44,9 @@ for _a, _b in (("BOT_TOKEN", "TELEGRAM_BOT_TOKEN"), ("MONGO_URI", "MONGODB_URI")
                ("API_ID", "TG_API_ID"), ("API_HASH", "TG_API_HASH")):
     _alias(_a, _b)
 
+import mongocheck
+mongocheck.run()      # prints what is wrong with the MongoDB address (never the password) and repairs paste mistakes
+
 # This server's public URL. Every link the bot sends (Telegram UI, PC installer, website login) uses it.
 # WEB_URL wins over a stale PUBLIC_URL / RENDER_EXTERNAL_URL left over from the old Render deployment;
 # on Koyeb the platform's own KOYEB_PUBLIC_DOMAIN is used if WEB_URL is empty.
