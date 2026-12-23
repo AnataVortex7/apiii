@@ -171,6 +171,12 @@ PY_PID=$!
 # TG_MONGO_URI (optional): set it if tgstorage uses a different database than the question site.
 echo "==> Starting tgstorage on port 8090..."
 (cd /usr/src/app/tg && {
+  # for tg/mongocheck.py: what was set, before anything is overridden
+  export APIII_MONGO_URI="$MONGO_URI" APIII_MONGODB_URI="$MONGODB_URI"
+  if [ -n "$TG_MONGO_URI" ]; then TG_MONGO_SOURCE=TG_MONGO_URI
+  elif [ -n "$MONGO_URI" ]; then TG_MONGO_SOURCE=MONGO_URI
+  else TG_MONGO_SOURCE=MONGODB_URI; fi
+  export TG_MONGO_SOURCE
   if [ -n "$TG_MONGO_URI" ]; then export MONGO_URI="$TG_MONGO_URI" MONGODB_URI="$TG_MONGO_URI"; fi
   export PORT=8090 BEHIND_PROXY=1 TRUST_PROXY="${TG_TRUST_PROXY:-1}" PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 MALLOC_ARENA_MAX=2
   # Downloaded files are kept on DISK (not in RAM: tg/memclean.py drops their RAM cache). Two separate caches:
