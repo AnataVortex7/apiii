@@ -1,5 +1,13 @@
+node_modules
 .env
 .git
-__pycache__/
-*.pyc
-*.zip
+FINAL_ENRICHED_MPSC_QUESTIONS.json
+PYQ_DATA
+new_papers
+requirements_add_exam.txt
+**/__pycache__
+**/*.pyc
+**/.pytest_cache
+tg/data
+tg/cache
+tg/tests

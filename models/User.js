@@ -10,6 +10,20 @@ const userSchema = new mongoose.Schema({
     type: String, // In a real app, this should be hashed
     required: true
   },
+  emailNormalized: {
+    type: String, // gmail with dots/+alias removed - used only to block duplicate signups
+    unique: true,
+    sparse: true
+  },
+  telegramId: {
+    type: String, // Telegram account that verified this user (one account = one registration)
+    unique: true,
+    sparse: true
+  },
+  subscriptionPlan: {
+    type: String,
+    default: null
+  },
   isSubscribed: {
     type: Boolean,
     default: false
@@ -31,7 +45,15 @@ const userSchema = new mongoose.Schema({
     default: false
   },
   deviceId: {
-    type: String, // FingerprintJS visitorId
+    type: String, // browser id the account is bound to (used only when deviceLockEnabled)
+    default: null
+  },
+  deviceLockEnabled: {
+    type: Boolean, // set ONLY by admin (Telegram bot). false = user may login from any browser
+    default: false
+  },
+  sessionId: {
+    type: String, // id of the one active login session; a new login replaces it
     default: null
   },
   createdAt: {
@@ -39,8 +61,12 @@ const userSchema = new mongoose.Schema({
     default: Date.now
   },
   resetOtp: {
-    type: String,
+    type: String, // SHA-256 hash of the 6 digit OTP (older accounts may still hold a plain OTP until it expires)
     default: null
+  },
+  resetOtpAttempts: {
+    type: Number, // wrong guesses for the current OTP; the OTP is destroyed after 5
+    default: 0
   },
   resetOtpExpiry: {
     type: Date,

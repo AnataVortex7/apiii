@@ -1,17 +1,22 @@
-AutoSync.ps1
-Start_AutoSync.bat
-PYQ_DATA/
-node_modules/
-.env
-image_mapping.json
-FINAL_ENRICHED_MPSC_QUESTIONS.json
-cache/
-FINAL_ENRICHED_MPSC_QUESTIONS - Copy.json
-sync_db.js
-sync.js
-telegramUpload.js
-admin.js
-admin.bat
-bot_manager_plan.md
 - Copy (2).env
 - Copy.env
+.env
+AutoSync.ps1
+FINAL_ENRICHED_MPSC_QUESTIONS - Copy.json
+FINAL_ENRICHED_MPSC_QUESTIONS.json
+PYQ_DATA/
+Start_AutoSync.bat
+admin.bat
+admin.js
+bot_manager_plan.md
+cache/
+image_mapping.json
+node_modules/
+sync.js
+sync_db.js
+telegramUpload.js
+
+# add_exam.py working folders
+new_papers/
+PYQ_DATA/
+image_mapping.json

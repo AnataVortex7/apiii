@@ -2,14 +2,14 @@
   "name": "mpscpyqwebsite",
   "version": "1.0.0",
   "description": "",
-  "main": "index.js",
+  "main": "server.js",
   "scripts": {
     "start": "node server.js",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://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@github.com/apm1432/apiii.git"
+    "url": "git+https://github.com/apm1432/apiii.git"
   },
   "keywords": [],
   "author": "",
@@ -20,6 +20,7 @@
   },
   "homepage": "https://github.com/apm1432/apiii#readme",
   "dependencies": {
+    "adm-zip": "^0.5.18",
     "axios": "^1.19.0",
     "bcryptjs": "^3.0.3",
     "cors": "^2.8.6",

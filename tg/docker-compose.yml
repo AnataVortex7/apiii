@@ -1,0 +1,33 @@
+version: "3.9"
+services:
+  hub:
+    build: .
+    restart: unless-stopped
+    ports: ["8080:8080"]
+    volumes: ["hub_data:/data"]
+    environment:
+      BOT_TOKEN: "123:ABC"                 # ONE bot for everything (TELEGRAM_BOT_TOKEN also works)
+      BOT_NAME: "YourBotUsername"          # without @
+      API_ID: "YOUR_API_ID"                # my.telegram.org  (TG_API_ID also works)
+      API_HASH: "YOUR_API_HASH"
+      WEB_URL: "https://YOUR_APP.koyeb.app"
+      WEB_PASSWORD: "ChangeMe-Long-Web-Password"        # Backup Browser website password
+      ADMIN_PASSWORD: "ChangeMe-Long-Admin-Password"    # bot login password (min 10 chars)
+      ADMIN_TOTP_SECRET: ""                # 2FA secret (strongly recommended)
+      ADMIN_2FA_PASSWORD: ""               # optional: password accepted instead of the Authenticator code (min 8 chars)
+      TERMINAL_PASSWORD: ""               # optional: enables a real browser shell at /term — DANGEROUS, see README (min 12 chars)
+      COLAB_SECRET: "change-me"
+      PANEL_PASSWORD: "change-me"
+      SECRET_KEY: "CHANGE_THIS_RANDOM_64_CHARS"
+      SESSION_KEY: "GENERATE_ME"           # REQUIRED Fernet key: python -c "from cryptography.fernet import Fernet;print(Fernet.generate_key().decode())"
+      RG_SECRET: ""                        # ReelGuard APK shared secret (24+ random chars: openssl rand -hex 24). Empty = ReelGuard disabled
+      MONGO_URI: ""                        # Atlas URI (MONGODB_URI also works). Needed for tokens + database on ephemeral disks
+      DB_MASTER_KEY: ""                    # database encryption key (empty = SESSION_KEY is used). Set once, never change
+      CACHE_PERCENT: "70"                  # local cache: max % of the disk
+      CACHE_DAYS: "30"                     # local cache: drop copies unused for this many days
+      BACKUP_GROUP_ID: "-100XXXXXXXXXX"
+      OWNER_CHAT_ID: "YOUR_TELEGRAM_USER_ID"
+      TAILSCALE_AUTHKEY: ""                # optional: same key as the hermes terminal -> enables the Machines page (/machines)
+      MONITOR_SERVERS: ""                  # optional: "Terminal=https://...onrender.com, Hermes=https://...koyeb.app" -> shown at /memory (or use /addserver in the bot)
+volumes:
+  hub_data:
