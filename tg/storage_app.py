@@ -953,6 +953,7 @@ def run_telegram():
         asyncio.create_task(_bridge_sweeper())
         _tg_ready.set()
         print("[tg] Client ready", flush=True)
+        asyncio.create_task(_ensure_bot_admin_safe())
         await asyncio.Event().wait()
 
     try:
@@ -984,7 +985,10 @@ def tgs(coro, timeout=25):
     return tg(coro, timeout=timeout, cancel=True)
 
 def _rd():
-    """Client used to READ the group: user account if configured, else the bot."""
+    """Client used to READ the group: user account if configured, else the bot.
+    BOT_READS=1 -> the bot does scans / polls / copies too; the user account is only the fallback for opening files."""
+    if os.environ.get("BOT_READS", "").strip() == "1":
+        return _tg_client
     return _tg_user or _tg_client
 
 async def _warm():
@@ -1032,6 +1036,32 @@ def _bridge_release(gid, msg_id):
 def _ok_msg(m):
     return bool(m) and not getattr(m, "empty", False) and getattr(m, "media", None)
 
+_old_bot = None
+_old_bot_lock = None
+
+async def _old_bot_read(gid, msg_id):
+    """Optional OLD_BOT_TOKEN: the old bot reads what it uploaded itself, so the user account is not needed."""
+    global _old_bot, _old_bot_lock
+    token = os.environ.get("OLD_BOT_TOKEN", "").strip()
+    if not token or token == BOT_TOKEN:
+        return None, None
+    try:
+        if _old_bot_lock is None:
+            _old_bot_lock = asyncio.Lock()
+        async with _old_bot_lock:
+            if _old_bot is None:
+                c = Client(name="tg_old_bot", api_id=API_ID, api_hash=API_HASH, bot_token=token,
+                           in_memory=True, no_updates=True, max_concurrent_transmissions=2)
+                await c.start()
+                _old_bot = c
+        m = await _old_bot.get_messages(gid, msg_id)
+        if _ok_msg(m):
+            print(f"[open] {gid}/{msg_id}: old bot reads it", flush=True)
+            return _old_bot, m
+    except Exception as e:
+        print(f"[open] old bot read failed: {type(e).__name__}: {str(e)[:150]}", flush=True)
+    return None, None
+
 async def _resolve_msg(gid, msg_id):
     """-> (client, message) that can be downloaded/streamed, or (None, None)."""
     global _bridge_lock
@@ -1050,8 +1080,13 @@ async def _resolve_msg(gid, msg_id):
         m = await _tg_client.get_messages(gid, msg_id)
         if _ok_msg(m):
             return _tg_client, m
+        print(f"[open] bot got no file for {gid}/{msg_id} "
+              f"({'empty message' if getattr(m, 'empty', False) else 'no media'}) - trying user account", flush=True)
     except Exception as e:
         print(f"[open] bot read failed: {e}", flush=True)
+    cl, m = await _old_bot_read(gid, msg_id)         # 1b) old bot, before touching the user account
+    if m:
+        return cl, m
     if not _tg_user:
         return None, None
     if _bridge_lock is None:
@@ -1146,6 +1181,81 @@ def _delete_user_session():
             _get_mongo_db()["session"].delete_one({"_id": "user"})
         except Exception as e:
             print(f"[user-session] mongo delete failed: {e}", flush=True)
+
+import json
+# ── Make sure the bot is admin in every backup group (user account / optional old bot do the promoting) ──
+def _bot_api(token, method, **data):
+    import urllib.request, urllib.error
+    req = urllib.request.Request(f"https://api.telegram.org/bot{token}/{method}",
+                                 data=json.dumps(data).encode(), headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=15) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        return json.load(e)
+    except Exception as e:
+        return {"ok": False, "description": type(e).__name__}       # never print the URL: it has the token
+
+_ADMIN_RIGHTS = ("can_manage_chat", "can_post_messages", "can_edit_messages", "can_delete_messages")
+
+async def _ensure_bot_admin():
+    loop = asyncio.get_running_loop()
+    me = await _tg_client.get_me()
+    old = os.environ.get("OLD_BOT_TOKEN", "").strip()
+    gids = {g for g in ENV_GROUP_IDS} | {r["group_id"] for r in db_many("SELECT group_id FROM groups")}
+    for gid in gids:
+        r = await loop.run_in_executor(None, lambda: _bot_api(BOT_TOKEN, "getChatMember", chat_id=gid, user_id=me.id))
+        mine = r.get("result") or {}
+        if mine.get("status") in ("administrator", "creator"):
+            print(f"[admin] {gid}: bot is already admin", flush=True)
+            # new bot has 'add admins' -> it can bring in the user account (only if that account is a member)
+            uid = _user_status.get("uid")
+            if uid and mine.get("can_promote_members"):
+                u = await loop.run_in_executor(None, lambda: _bot_api(BOT_TOKEN, "getChatMember", chat_id=gid, user_id=uid))
+                if (u.get("result") or {}).get("status") == "member":
+                    p = await loop.run_in_executor(None, lambda: _bot_api(
+                        BOT_TOKEN, "promoteChatMember", chat_id=gid, user_id=uid, can_manage_chat=True))
+                    print(f"[admin] {gid}: bot promoting user account: {p.get('ok')} {p.get('description', '')}", flush=True)
+            continue
+        done = False
+        if _tg_user is not None:                                     # 1) the storage user account
+            try:
+                from pyrogram.types import ChatPrivileges
+                await _warm()
+                await _tg_user.promote_chat_member(gid, me.username, privileges=ChatPrivileges(
+                    **{k: True for k in _ADMIN_RIGHTS}))
+                done = True
+                print(f"[admin] {gid}: user account made @{me.username} admin", flush=True)
+            except Exception as e:
+                print(f"[admin] {gid}: user account could not do it ({type(e).__name__}: {str(e)[:120]})", flush=True)
+        if not done and old:                                         # 2) optional old bot
+            p = await loop.run_in_executor(None, lambda: _bot_api(
+                old, "promoteChatMember", chat_id=gid, user_id=me.id, **{k: True for k in _ADMIN_RIGHTS}))
+            done = bool(p.get("ok"))
+            print(f"[admin] {gid}: old bot: {'made the new bot admin' if done else p.get('description', 'failed')}", flush=True)
+        if not done:
+            print(f"[admin] {gid}: add @{me.username} as admin by hand in Telegram", flush=True)
+
+async def _check_user_access(gids):
+    """The user account must open every group too: files uploaded by another bot are only readable through it."""
+    if _tg_user is None:
+        print("[check] no user account logged in - files uploaded by another bot will not open (/userlogin)", flush=True)
+        return
+    for gid in gids:
+        try:
+            await _warm()
+            chat = await _tg_user.get_chat(gid)
+            print(f"[check] {gid}: user account OK ({chat.title})", flush=True)
+        except Exception as e:
+            print(f"[check] {gid}: user account {_user_status.get('me')} CANNOT open this group "
+                  f"({type(e).__name__}) - add it to the group as admin, then restart", flush=True)
+
+async def _ensure_bot_admin_safe():
+    try:
+        await _ensure_bot_admin()
+        await _check_user_access({g for g in ENV_GROUP_IDS} | {r["group_id"] for r in db_many("SELECT group_id FROM groups")})
+    except Exception as e:
+        print(f"[admin] check failed: {type(e).__name__}: {str(e)[:150]}", flush=True)
 
 async def _start_user(sess):
     """(Re)start the user-account client that reads the group."""
