@@ -74,6 +74,7 @@ button,input,textarea,select{font:inherit;color:inherit}button{cursor:pointer;ba
 #folders{display:flex;gap:2px;padding:0 8px;overflow-x:auto;border-bottom:1px solid var(--bd);scrollbar-width:none;background:var(--side)}
 #folders button{padding:10px 12px;color:var(--mut);font-weight:600;font-size:13.5px;border-bottom:3px solid transparent;white-space:nowrap}#folders button.on{color:var(--acc);border-color:var(--acc)}
 #folders .n{background:var(--bdg);color:#fff;border-radius:10px;font-size:11px;padding:1px 6px;margin-left:5px}
+.mr:not(:hover){content-visibility:auto;contain-intrinsic-size:auto 80px}
 #list{flex:1;overflow-y:auto;padding:4px 6px}.row{display:flex;gap:11px;padding:8px 10px;cursor:pointer;align-items:center;border-radius:12px;margin-bottom:1px}.row:hover{background:var(--hov)}.row.on{background:var(--sel);color:#fff}.row.on .mut,.row.on .t,.row.on .typ{color:#ffffffd9!important}
 .av{position:relative;width:52px;height:52px;border-radius:50%;flex:none;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;font-size:19px;overflow:hidden;box-shadow:inset 0 0 0 1px rgba(0,0,0,.06)}
 .av img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}.dot{position:absolute;right:1px;bottom:1px;width:13px;height:13px;border-radius:50%;background:#10b981;border:2px solid var(--side)}
@@ -944,6 +945,7 @@ function bubbleRow(m,first,last,showName,album){const out=m.out;const row=h('div
  b.addEventListener('click',e=>{if(lpFired){lpFired=false;e.stopPropagation();e.preventDefault();return}if(S.sel.size||e.shiftKey)toggleSel(m.id);else if(e.detail===2)setReply(m)},true);row.append(b);return row}
 
 function drawMsgs(mode,jumpId){const box=$('#msgs'),mi=$('#mi'),keep=box.scrollHeight-box.scrollTop;const kids=[];let prev=null;const L=S.msgs;
+ const old=new Map([...mi.querySelectorAll(':scope>.mr')].map(r=>[r.getAttribute('data-id'),r]));
  for(let i=0;i<L.length;i++){const m=L[i];
   if(!prev||dayKey(prev.ts)!==dayKey(m.ts))kids.push(h('div',{class:'day',text:dayLabel(m.ts)}));
   if(S.unreadFrom&&m.id===S.unreadFrom)kids.push(h('div',{class:'unr',text:'Unread messages'}));
@@ -951,8 +953,10 @@ function drawMsgs(mode,jumpId){const box=$('#msgs'),mi=$('#mi'),keep=box.scrollH
   let album=null,end=i;if(m.grp&&m.media&&(m.media.kind==='photo'||m.media.kind==='video')){album=[m];while(L[end+1]&&L[end+1].grp===m.grp){album.push(L[++end])}if(album.length<2)album=null}
   const nxt=L[end+1],sameP=prev&&!prev.service&&prev.from_id===m.from_id&&prev.out===m.out&&m.ts-prev.ts<300&&dayKey(prev.ts)===dayKey(m.ts);
   const last=!nxt||nxt.service||nxt.from_id!==m.from_id||nxt.out!==m.out||nxt.ts-m.ts>=300||dayKey(nxt.ts)!==dayKey(m.ts);
-  kids.push(bubbleRow(m,!sameP,last,!sameP,album));prev=L[end];i=end}
+  const parts=album||[m],sig=JSON.stringify([S.acc,S.chat,S.cd&&S.cd.type,!sameP,last,S.set.avatars,S.set.previews,m.out&&m.id<=S.readOut,parts,parts.map(a=>[S.sel.has(a.id),a.media&&(S.dls[dlKey(a)]||{}).state==='cached'])]);
+  const o=old.get(String(m.id));kids.push(o&&o._m===m&&o._sig===sig?o:Object.assign(bubbleRow(m,!sameP,last,!sameP,album),{_m:m,_sig:sig}));prev=L[end];i=end}
  if(!kids.length)kids.push(h('div',{class:'empty',text:'No messages here yet'}));
+ const reused=new Set(kids.filter(k=>k.isConnected));
  const activeVids=new Map();
  mi.querySelectorAll('.vid[data-active-video="1"]').forEach(vw=>{
   const dk=vw.getAttribute('data-dl'),v=vw.querySelector('video');
@@ -964,13 +968,15 @@ function drawMsgs(mode,jumpId){const box=$('#msgs'),mi=$('#mi'),keep=box.scrollH
   if(row&&!au.paused&&!au.ended)activeAuds.set(row.getAttribute('data-id'),au);
  });
  mi.querySelectorAll('video,audio').forEach(el=>{
+  if(reused.has(el.closest('.mr')))return;
   const vw=el.closest('.vid[data-active-video="1"]');
   if(vw&&activeVids.has(vw.getAttribute('data-dl')))return;
   const row=el.closest('[data-id]');
   if(el.tagName==='AUDIO'&&row&&activeAuds.has(row.getAttribute('data-id')))return;
   stopMediaEl(el);
  });
- mi.replaceChildren(...kids);
+ const want=new Set(kids);for(const c of [...mi.children])if(!want.has(c))c.remove();
+ kids.forEach((k,i)=>{if(mi.children[i]!==k)mi.insertBefore(k,mi.children[i]||null)});
  for(const[dk,info]of activeVids){
   try{
    const sl=mi.querySelector('.vid[data-dl="'+dk+'"]');
@@ -986,7 +992,7 @@ function drawMsgs(mode,jumpId){const box=$('#msgs'),mi=$('#mi'),keep=box.scrollH
   }catch(er){}
  }
  if(mode==='unread'){const u=mi.querySelector('.unr');if(u&&u.scrollIntoView)u.scrollIntoView({block:'start'});else box.scrollTop=box.scrollHeight}
- else if(mode==='bottom')box.scrollTop=box.scrollHeight;else if(mode==='jump'){const el=mi.querySelector(`[data-id="${jumpId}"]`);if(el)flash(el)}else box.scrollTop=box.scrollHeight-keep;onScroll();setTimeout(refreshDlStatus,0)}
+ else if(mode==='bottom'){box.scrollTop=box.scrollHeight;requestAnimationFrame(()=>box.scrollTop=box.scrollHeight)}else if(mode==='jump'){const el=mi.querySelector(`[data-id="${jumpId}"]`);if(el)flash(el)}else box.scrollTop=box.scrollHeight-keep;onScroll();setTimeout(refreshDlStatus,0)}
 function replaceMsg(m){const i=S.msgs.findIndex(x=>x.id===m.id);if(i>=0)S.msgs[i]=m;drawMsgs('keep')}
 async function loadOlder(){if(S.loadingOld||S.noMore||!S.msgs.length)return;S.loadingOld=true;try{const r=await api('/app/api/messages?'+Q({acc:S.acc,chat:S.chat,before:S.msgs[0].id,limit:40,topic:S.topic||0}));if(!r.messages.length)S.noMore=true;else{S.msgs=r.messages.concat(S.msgs);drawMsgs('keep')}}catch(e){}S.loadingOld=false}
 function onScroll(){const b=$('#msgs'),nearEnd=b.scrollHeight-b.scrollTop-b.clientHeight<120;$('#dn').style.display=(S.chat&&!nearEnd)?'flex':'none';if(b.scrollTop<90)loadOlder();if(nearEnd)S.newBelow=0;const bd=$('#dn .bd');if(bd)bd.remove();if(!nearEnd&&S.newBelow)$('#dn').append(h('span',{class:'bd',text:S.newBelow}))}
