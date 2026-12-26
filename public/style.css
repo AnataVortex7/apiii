@@ -778,3 +778,14 @@ header {
 .pk-grip { position: absolute; bottom: 0; width: 26px; height: 26px; z-index: 5; opacity: .55; }
 .pk-grip-r { right: 0; cursor: nwse-resize; background: linear-gradient(135deg, transparent 55%, #6b7280 55%, #6b7280 62%, transparent 62%, transparent 72%, #6b7280 72%, #6b7280 79%, transparent 79%); }
 .pk-grip-l { left: 0; cursor: nesw-resize; background: linear-gradient(225deg, transparent 55%, #6b7280 55%, #6b7280 62%, transparent 62%, transparent 72%, #6b7280 72%, #6b7280 79%, transparent 79%); }
+
+/* ===== Mobile-friendly Dashboard Admin Buttons (fixes Manage & admin buttons overflowing on mobile) ===== */
+.dash-header { flex-wrap: wrap; gap: 12px; }
+.dash-header .user-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; max-width: 100%; }
+#btn-github { color: #fff !important; }
+@media (max-width: 800px) {
+    .dash-header { padding: 10px 4px; margin-bottom: 14px; }
+    .dash-header .user-controls { width: 100%; gap: 6px !important; }
+    .dash-header .user-controls .btn { padding: 6px 9px !important; font-size: 0.78rem !important; white-space: nowrap; }
+    .dash-header .user-profile { margin-left: auto; }
+}
