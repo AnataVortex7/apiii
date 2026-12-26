@@ -431,4 +431,14 @@
             });
         });
     }
+
+    function syncManageBtn() {
+        try {
+            const u = JSON.parse(localStorage.getItem('currentUser') || 'null');
+            const b = document.getElementById('btn-github');
+            if (b) b.classList.toggle('hidden', !(u && u.isAdmin));
+        } catch (e) {}
+    }
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', syncManageBtn);
+    else syncManageBtn();
 })();

@@ -18,7 +18,7 @@
 
     // show / hide the "Manage Exams" button
     window.syncExamAdminUI = function () {
-        ['btn-manage-exams', 'btn-subjects', 'btn-cache-manager', 'btn-chat-ai', 'btn-plans', 'btn-answer-key', 'btn-add-exam', 'btn-mock-admin'].forEach(id => {
+        ['btn-manage-exams', 'btn-github', 'btn-subjects', 'btn-cache-manager', 'btn-chat-ai', 'btn-plans', 'btn-answer-key', 'btn-add-exam', 'btn-mock-admin'].forEach(id => {
             const b = document.getElementById(id);
             if (!b) return;
             if (isAdmin()) b.classList.remove('hidden'); else b.classList.add('hidden');
